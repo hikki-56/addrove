@@ -18,6 +18,40 @@ export const OfficeStockCutSchema = z.strictObject({
   })).min(1, "กรุณาเลือกสินค้าอย่างน้อยหนึ่งรายการ"),
 });
 
+export type OfficeStockPosition = {
+  product_id: string;
+  product_name: string;
+  location_id: string;
+  location_code: string;
+  quantity: number;
+};
+
+export function allocateOfficeIssueLines(
+  positions: OfficeStockPosition[],
+  items: Array<{ product_id: string; quantity: number }>,
+  missingMessage = "เลือกได้เฉพาะสินค้าบาร์โค้ด 13 หลักที่มีสต็อกในสำนักงานใหญ่",
+): { lines: IssueLineInput[]; locationCodes: Map<string, string> } {
+  const pool = positions.map((row) => ({ ...row }));
+  const lines: IssueLineInput[] = [];
+  const locationCodes = new Map<string, string>();
+  for (const item of items) {
+    const sources = pool.filter((row) => row.product_id === item.product_id);
+    if (!sources.length) throw new StockValidationError(missingMessage);
+    let remaining = item.quantity;
+    for (const source of sources) {
+      const qty = Math.min(remaining, source.quantity);
+      if (qty <= 0) continue;
+      lines.push({ product_id: item.product_id, location_id: source.location_id, qty });
+      locationCodes.set(source.location_id, source.location_code);
+      source.quantity = Math.round((source.quantity - qty) * 1000) / 1000;
+      remaining = Math.round((remaining - qty) * 1000) / 1000;
+      if (!remaining) break;
+    }
+    if (remaining > 0) throw new InsufficientStockError(`สต็อกสำนักงานใหญ่ของ ${sources[0].product_name} ไม่เพียงพอ`);
+  }
+  return { lines, locationCodes };
+}
+
 export async function cutOfficeStock(repo: IStockRepository, officeId: string, input: z.infer<typeof OfficeStockCutSchema>, actor: Actor) {
   const key = `office-cut-${input.idempotency_key}`;
   return executeAtomicOperation({
@@ -28,28 +62,12 @@ export async function cutOfficeStock(repo: IStockRepository, officeId: string, i
     lockKeys: input.lines.map(line => formatStockLockKey(officeId, "*", line.product_id)),
     execute: async () => {
       const positions = await getOfficeProducts(repo, officeId);
-      const lines: IssueLineInput[] = [];
-      const locationCodes = new Map<string, string>();
-      for (const item of input.lines) {
-        const sources = positions.filter(row => row.product_id === item.product_id);
-        if (!sources.length) throw new StockValidationError("เลือกได้เฉพาะสินค้าบาร์โค้ด 13 หลักที่มีสต็อกในสำนักงานใหญ่");
-        let remaining = item.quantity;
-        for (const source of sources) {
-          const qty = Math.min(remaining, source.quantity);
-          if (qty <= 0) continue;
-          lines.push({ product_id: item.product_id, location_id: source.location_id, qty });
-          locationCodes.set(source.location_id, source.location_code);
-          source.quantity = Math.round((source.quantity - qty) * 1000) / 1000;
-          remaining = Math.round((remaining - qty) * 1000) / 1000;
-          if (!remaining) break;
-        }
-        if (remaining > 0) throw new InsufficientStockError(`สต็อกสำนักงานใหญ่ของ ${sources[0].product_name} ไม่เพียงพอ`);
-      }
-      const locks = lines.map(line => formatStockLockKey(officeId, line.location_id, line.product_id));
+      const allocated = allocateOfficeIssueLines(positions, input.lines);
+      const locks = allocated.lines.map(line => formatStockLockKey(officeId, line.location_id, line.product_id));
       return withStockLocks(locks, () => postStockIssue({ repo }, {
-        lines, warehouse_id: officeId, user_id: actor.id, note: input.note,
+        lines: allocated.lines, warehouse_id: officeId, user_id: actor.id, note: input.note,
         document_date: todayBangkokIsoDate(), reference_no: "OFFICE-CUT", idempotency_key: key,
-      }, locationCodes));
+      }, allocated.locationCodes));
     },
   });
 }

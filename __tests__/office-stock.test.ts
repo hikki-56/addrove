@@ -7,6 +7,12 @@ import { query } from "@/server/repositories/postgres/database";
 import { getOfficeHistory, getOfficeProducts, getOfficeSetup, transferToOffice } from "@/server/services/office.service";
 import { hasOfficeBarcode, matchesOfficeSearch } from "@/lib/office";
 import { cutOfficeStock, OfficeStockCutSchema } from "@/server/services/office-stock-cut.service";
+import { parseOfficeInvoiceReport } from "@/lib/office-invoice-report";
+import {
+  buildOfficeInvoiceCutPreview,
+  importOfficeInvoiceCuts,
+  OfficeCutBlockedError,
+} from "@/server/services/office-stock-cut-import.service";
 
 let mockDb: PGlite;
 let mockConnectionTail = Promise.resolve();
@@ -161,4 +167,85 @@ test("a later write failure rolls back source, destination, movements, document 
   expect(await repo.documents.findAll()).toMatchObject({ total: 0 });
   expect((await query("SELECT count(*)::integer AS total FROM stock_movements"))[0].total).toBe(0);
   expect((await repo.locations.findAll("wh-6")).some((l) => l.location_code === "OF-ROLLBACK")).toBe(false);
+});
+
+function invoiceCsv(invoices: Array<{ no: string; customer?: string; salesperson?: string; lines: Array<[string, string, number, string]> }>): Buffer {
+  const rows: string[][] = [
+    ["", "รายงานใบกำกับสินค้า เรียงตามวันที่"],
+    ["", "วันที่", "", "เลขที่", "ลูกค้า", "พนักงานขาย", "V", "", "", "ส่วนลด", "", "มูลค่าสินค้า", "VAT.", "รวมทั้งสิ้น", "ครบกำหนด", "ใบสั่งขาย", "เก็บเงิน"],
+    ["", "", "", "", "", "", "", "รายละเอียด", "", "จำนวน", "", "ราคาต่อหน่วย", "ส่วนลด", "จำนวนเงิน"],
+  ];
+  for (const invoice of invoices) {
+    const header = Array(17).fill("");
+    header[1] = "26/11/2569";
+    header[3] = invoice.no;
+    header[4] = invoice.customer ?? "ร้านทดสอบ";
+    header[5] = invoice.salesperson ?? "B-01";
+    rows.push(header);
+    invoice.lines.forEach((line, index) => {
+      const row = Array(17).fill("");
+      row[6] = String(index + 1);
+      row[7] = line[0];
+      row[8] = line[1];
+      row[9] = line[2].toFixed(2);
+      row[10] = line[3];
+      rows.push(row);
+    });
+    rows.push([]);
+  }
+  return Buffer.from(rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\n"), "utf8");
+}
+
+test("file import posts one ISSUE per invoice, allows non-13-digit SKUs, and does not double-cut", async () => {
+  const file = invoiceCsv([
+    { no: "AM0001", customer: "ร้านเอ", salesperson: "B-09", lines: [
+      ["P13", "ก๊อกอ่างล้างจาน", 1, "ชิ้น"],
+      ["SHORT", "บาร์โค้ดสั้น", 2, "ชิ้น"],
+      ["SHORT", "บาร์โค้ดสั้นแถม", 1, "ชิ้น"],
+      ["ขส", "ค่าขนส่ง IT 0001", 1, "ครั้ง"],
+    ] },
+  ]);
+  expect(parseOfficeInvoiceReport(file, "t.csv").invoices[0].lines).toEqual([
+    expect.objectContaining({ code: "P13", qty: 1 }),
+    expect.objectContaining({ code: "SHORT", qty: 3 }),
+  ]);
+  const preview = await buildOfficeInvoiceCutPreview(repo, "wh-6", file, "t.csv");
+  expect(preview).toMatchObject({ blocked: false, pending_count: 1, blocker_count: 0 });
+  const first = await importOfficeInvoiceCuts(repo, "wh-6", file, "t.csv", cutActor);
+  expect(first.documents).toHaveLength(1);
+  expect(first.documents[0]).toMatchObject({ document_type: "ISSUE", reference_no: "AM0001", status: "POSTED" });
+  expect(JSON.parse(first.documents[0].note)).toMatchObject({
+    kind: "office_stock_cut",
+    customer: "ร้านเอ",
+    invoice_no: "AM0001",
+    salesperson: "B-09",
+    source_file: "t.csv",
+  });
+  expect(await repo.movements.getWarehouseBalance("p13", "wh-6")).toBe(1);
+  expect(await repo.movements.getWarehouseBalance("p8", "wh-6")).toBe(17);
+  const second = await importOfficeInvoiceCuts(repo, "wh-6", file, "t.csv", cutActor);
+  expect(second.preview.already_cut_count).toBe(1);
+  expect(second.preview.pending_count).toBe(0);
+  expect(second.documents).toHaveLength(0);
+  expect((await repo.documents.findAll()).total).toBe(1);
+  expect(await repo.movements.getWarehouseBalance("p13", "wh-6")).toBe(1);
+  expect(await repo.movements.getWarehouseBalance("p8", "wh-6")).toBe(17);
+});
+
+test("file import blocks the whole file and writes nothing when any line cannot be cut", async () => {
+  const unmatched = invoiceCsv([
+    { no: "AM-OK", lines: [["P13", "ก๊อกอ่างล้างจาน", 1, "ชิ้น"]] },
+    { no: "AM-BAD", lines: [["MISSING", "ไม่มีในระบบ", 1, "ชิ้น"]] },
+  ]);
+  await expect(importOfficeInvoiceCuts(repo, "wh-6", unmatched, "blocked.csv", cutActor)).rejects.toBeInstanceOf(OfficeCutBlockedError);
+  expect(await repo.movements.getWarehouseBalance("p13", "wh-6")).toBe(2);
+  expect((await repo.documents.findAll()).total).toBe(0);
+
+  const short = invoiceCsv([{ no: "AM-SHORT", lines: [["P13", "ก๊อกอ่างล้างจาน", 10, "ชิ้น"]] }]);
+  const shortPreview = await buildOfficeInvoiceCutPreview(repo, "wh-6", short, "short.csv");
+  expect(shortPreview).toMatchObject({ blocked: true, blocker_count: 1 });
+  expect(shortPreview.invoices[0].lines[0].status).toBe("insufficient");
+
+  const unit = invoiceCsv([{ no: "AM-UNIT", lines: [["P13", "ก๊อกอ่างล้างจาน", 1, "ชุด"]] }]);
+  expect((await buildOfficeInvoiceCutPreview(repo, "wh-6", unit, "unit.csv")).invoices[0].lines[0].status).toBe("unit_mismatch");
 });
