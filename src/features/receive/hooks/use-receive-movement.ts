@@ -864,6 +864,9 @@ export function useReceiveMovement({
 
   // เริ่มเซสชัน "รับตามแผน" — ล้างรายการ/draft เดิมเพื่อไม่ให้ปนกับการรับแบบไม่มีแผน
   const startPlanReceive = (plan: ReceivingPlanView) => {
+    if (normalizeWhId(plan.warehouse_id) !== normalizeWhId(activeWhId)) {
+      setActiveWhId?.(plan.warehouse_id);
+    }
     if (typeof window !== "undefined") {
       localStorage.removeItem(RECEIVE_DRAFT_KEY);
     }

@@ -9,7 +9,7 @@ import ScanFeedbackBanner from "@/components/scanner/ScanFeedbackBanner";
 import CameraBarcodeScannerModal from "@/components/ui/CameraBarcodeScannerModal";
 
 import { useReceiveMovement } from "@/features/receive/hooks/use-receive-movement";
-import { useReceivingPlans, isPlanOpen } from "@/features/receive/hooks/use-receiving-plans";
+import { useReceivingPlans } from "@/features/receive/hooks/use-receiving-plans";
 import ReceiveLinesTable from "./ReceiveLinesTable";
 import ReceiveConfirmModal from "./ReceiveConfirmModal";
 import ReceiveSuccessCard from "./ReceiveSuccessCard";
@@ -63,7 +63,10 @@ export default function ReceiveWorkspace() {
   });
 
   // โหลดทุกสถานะ — inbox กรองเอาเฉพาะที่ยังเปิด, แท็บ "แผนทั้งหมด" ใช้ทั้งชุด (แอดมิน)
-  const plansHook = useReceivingPlans({ activeWhId, includeAllStatuses: true });
+  const plansHook = useReceivingPlans({
+    warehouseId: isAdmin ? undefined : activeWhId,
+    includeAllStatuses: true,
+  });
 
   const {
     form,
@@ -96,7 +99,7 @@ export default function ReceiveWorkspace() {
     restoredInfo,
   } = receiveHook;
 
-  const openPlans = plansHook.plans.filter(isPlanOpen);
+  const { openPlans } = plansHook;
 
   // ส่งเอกสารรับเข้า (ตามแผนหรือทั่วไป) สำเร็จ → ดึงสถานะแผนล่าสุด
   useEffect(() => {
@@ -211,7 +214,7 @@ export default function ReceiveWorkspace() {
             plans={openPlans}
             loading={plansHook.loading}
             error={plansHook.error}
-            warehouseName={activeWhName}
+            warehouseName={isAdmin ? undefined : activeWhName}
             onSelectPlan={handleSelectPlan}
           />
         </>
