@@ -8,6 +8,7 @@ import type { Warehouse, Location, Product } from "@/types/models";
 import { v4 as uuidv4 } from "uuid";
 import { useTabAuth } from "@/context/TabAuthContext";
 import {
+  fetchAndSyncTransferNotifications,
   saveTransferNotification,
   getPendingTransferNotifications,
   getTransferNotifications,
@@ -95,6 +96,7 @@ export function areTasksEqual(a: TransferNotification[], b: TransferNotification
     const t2 = b[i];
     if (
       t1.id !== t2.id ||
+      t1.edit_revision !== t2.edit_revision ||
       t1.status !== t2.status ||
       t1.current_step !== t2.current_step ||
       t1.current_step_text !== t2.current_step_text ||
@@ -439,6 +441,15 @@ export function useTransferMovement({
 
       const waiting = all.filter((t) => t && t.status === "WAITING_APPROVAL");
 
+      // An open scanner must use the same product, route and quantity as the server.
+      if (selectedTask) {
+        const latest = all.find(t => t.id === selectedTask.id);
+        if (latest && (latest.edit_revision ?? 0) > (selectedTask.edit_revision ?? 0)) {
+          setSelectedTask(null);
+          setStaffStep(1);
+          setActionError(`ใบเบิก ${latest.doc_no || latest.sku} มีการแก้ไข โปรดตรวจของที่หยิบไว้และเปิดใบล่าสุดเพื่อสแกนใหม่`);
+        }
+      }
       setPendingTasks((prev) => (areTasksEqual(prev, pending) ? prev : pending));
       setWaitingApprovalTasks((prev) => (areTasksEqual(prev, waiting) ? prev : waiting));
     };
@@ -457,7 +468,7 @@ export function useTransferMovement({
       window.removeEventListener("stockify-warehouse-changed", updateTasks);
       window.removeEventListener("storage", updateTasks);
     };
-  }, [tabUser, activeWhId]);
+  }, [tabUser, activeWhId, selectedTask]);
 
   useEffect(() => {
     // รีเซ็ตสถานะการสแกนทั้งหมดทุกครั้งที่เปิดใบงานใหม่/ปิด modal
@@ -845,7 +856,7 @@ export function useTransferMovement({
         });
 
       setStaffStep(3);
-      updateTransferTaskProgress(selectedTask.id, 3, "กำลังนำเข้าตำแหน่งปลายทาง");
+      updateTransferTaskProgress(selectedTask.id, 3, "กำลังนำเข้าตำแหน่งปลายทาง", selectedTask.edit_revision);
     } else {
       const displayExpected = [targetBarcode, targetSku]
         .filter(Boolean)
@@ -1057,7 +1068,7 @@ export function useTransferMovement({
 
     setStaffStep(3);
     if (selectedTask?.id) {
-      updateTransferTaskProgress(selectedTask.id, 3, "กำลังนำเข้าตำแหน่งปลายทาง");
+      updateTransferTaskProgress(selectedTask.id, 3, "กำลังนำเข้าตำแหน่งปลายทาง", selectedTask.edit_revision);
     }
   };
 
@@ -1220,6 +1231,7 @@ export function useTransferMovement({
         method: "POST",
         headers,
         body: JSON.stringify({
+          edit_revision: selectedTask.edit_revision ?? 0,
           from_location_id: sourceAllocations[0]?.location_id || scannedFromLocation,
           to_location_id: targetToLocId,
           source_allocations: sourceAllocations.length > 0 ? sourceAllocations.map(a => ({ location_id: a.location_id, qty: a.qty })) : undefined,
@@ -1228,6 +1240,7 @@ export function useTransferMovement({
 
       const json = await res.json();
       if (!res.ok || !json.success) {
+        if (res.status === 409) await fetchAndSyncTransferNotifications();
         throw new Error(json.error || json.message || "ส่งข้อมูลการเบิกสินค้าไม่สำเร็จ");
       }
 

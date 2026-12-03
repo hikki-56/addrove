@@ -51,6 +51,7 @@ async function handlePOST(
       { repo },
       docId,
       {
+        editRevision: parsed.data.edit_revision,
         fromLocationId: parsed.data.from_location_id,
         toLocationId: parsed.data.to_location_id || parsed.data.completed_location_id,
         sourceAllocations: parsed.data.source_allocations,

@@ -99,7 +99,7 @@ function documentFromRow(row: Record<string, unknown>): Document {
         catch {
             note = { original_note: doc.note };
         }
-        if (Number(progress.current_step) >= (Number(note.current_step) || 0))
+        if ((progress.edit_revision ?? 0) === (note.edit_revision ?? 0) && Number(progress.current_step) >= (Number(note.current_step) || 0))
             return { ...doc, note: JSON.stringify({ ...note, current_step: progress.current_step, current_step_text: progress.current_step_text, last_active_at: progress.last_active_at, last_active_user_id: progress.last_active_user_id }) };
     }
     return doc;
@@ -172,7 +172,7 @@ export class PostgresDocumentRepository {
             const changes = await mutator({ ...doc });
             if (changes?.note) {
                 const meta = JSON.parse(changes.note);
-                await query("UPDATE documents SET transfer_progress=$2::jsonb WHERE document_id=$1 AND status='PENDING'", [doc.document_id, JSON.stringify({ kind: "stockify-transfer-progress-v1", current_step: meta.current_step, current_step_text: meta.current_step_text, last_active_at: meta.last_active_at, last_active_user_id: meta.last_active_user_id })]);
+                await query("UPDATE documents SET transfer_progress=$2::jsonb WHERE document_id=$1 AND status='PENDING' AND coalesce((transfer_progress->>'edit_revision')::bigint, 0) <= $3", [doc.document_id, JSON.stringify({ kind: "stockify-transfer-progress-v1", edit_revision: meta.edit_revision, current_step: meta.current_step, current_step_text: meta.current_step_text, last_active_at: meta.last_active_at, last_active_user_id: meta.last_active_user_id }), meta.edit_revision ?? 0]);
             }
             return this.findById(doc.document_id);
         });

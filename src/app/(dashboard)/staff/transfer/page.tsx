@@ -72,6 +72,7 @@ export default function StaffTransferPage() {
           {warehouseError}
         </M3Banner>
       )}
+      {transferHook.actionError && <M3Banner tone="warning" role="alert">{transferHook.actionError}</M3Banner>}
       {/* Staff Info Bar */}
       <div className="m3-card flex items-center justify-between gap-4 p-4">
         <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm text-m3-grey-600">

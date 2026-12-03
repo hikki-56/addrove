@@ -205,6 +205,7 @@ export default function TransferPage() {
         /* activeMode === "STAFF_EXECUTE" */
         <TransferNotificationList
           notifications={pendingTasks}
+          editWarehouses={isAdmin ? warehouses : undefined}
           isAdmin={isAdmin}
           products={transferHook.fromWhProducts.length > 0 ? transferHook.fromWhProducts : products}
           onSelectTask={(task) => {

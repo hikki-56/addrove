@@ -259,6 +259,19 @@ export type TransferDocumentInput = z.infer<typeof TransferDocumentSchema>;
 export const CreateTransferSchema = TransferDocumentSchema;
 export type CreateTransferInput = TransferDocumentInput;
 
+export const EditTransferSchema = TransferDocumentSchema.pick({
+  product_id: true,
+  sku: true,
+  barcode: true,
+  product_name: true,
+  from_warehouse_id: true,
+  from_location_id: true,
+  to_warehouse_id: true,
+  to_location_id: true,
+  qty: true,
+}).extend({ edit_revision: z.number().int().nonnegative() });
+export type EditTransferInput = z.infer<typeof EditTransferSchema>;
+
 export const TransferAllocationSchema = z.object({
   location_id: z.string().min(1),
   qty: z.coerce.number().int("จำนวนต้องเป็นจำนวนเต็ม").positive("จำนวนต้องมากกว่า 0"),
@@ -266,6 +279,7 @@ export const TransferAllocationSchema = z.object({
 export type TransferAllocation = z.infer<typeof TransferAllocationSchema>;
 
 export const SubmitTransferSchema = z.object({
+  edit_revision: z.number().int().nonnegative().optional(),
   from_location_id: z.string().optional(),
   to_location_id: z.string().optional(),
   completed_location_id: z.string().optional(),

@@ -1,3 +1,4 @@
+import { parseTransferMetadata } from "@/lib/transfer-notification-utils";
 import type { Document, StockMovement, Product } from "@/types/models";
 import { withStockLocks, formatStockLockKey } from "@/server/locking";
 import {
@@ -12,6 +13,7 @@ import {
   ApproveTransferSchema,
   CompleteTransferSchema,
   CancelTransferSchema,
+  type EditTransferInput,
   type CreateTransferInput,
   type SubmitTransferInput,
   type ApproveTransferInput,
@@ -46,6 +48,118 @@ export {
   type CancelTransferInput,
 };
 
+async function resolveTransferItem(repo: StockUseCaseDeps["repo"], input: Omit<EditTransferInput, "edit_revision">) {
+  const fromWh = await findWarehouse(repo, input.from_warehouse_id);
+  const toWh = await findWarehouse(repo, input.to_warehouse_id);
+  if (!fromWh || !toWh) {
+    throw new StockNotFoundError("ไม่พบโกดังต้นทางหรือโกดังปลายทาง");
+  }
+
+  if (fromWh.warehouse_id === toWh.warehouse_id) {
+    throw new InvalidTransferStateError("โกดังต้นทางและโกดังปลายทางต้องไม่ซ้ำกัน");
+  }
+
+  // Lookup product by product_id, SKU or Barcode to snapshot product details
+  const cleanProdId = (input.product_id || "").trim();
+  let prod = await repo.products.findById(cleanProdId);
+  if (!prod) {
+    prod = await repo.products.findBySku(cleanProdId);
+  }
+  if (!prod) {
+    // Fallback: check if product_id without 'prod-' prefix matches SKU
+    const cleanSku = cleanProdId.replace(/^prod-/, "");
+    prod = await repo.products.findBySku(cleanSku);
+  }
+  if (!prod) {
+    // Fallback: lookup by barcode (e.g. 13-digit barcode)
+    prod = await repo.products.findByBarcode(cleanProdId);
+  }
+  if (!prod && input.barcode) {
+    prod = await repo.products.findByBarcode(input.barcode.trim());
+  }
+  if (!prod && input.sku) {
+    const inputSku = input.sku.trim();
+    prod =
+      (await repo.products.findBySku(inputSku)) ||
+      (await repo.products.findById(inputSku));
+  }
+  if (!prod) {
+    // The PRODUCTS master sheet is not the source of truth for stock: a SKU can
+    // hold real stock in a warehouse sheet without ever being registered there.
+    // Issue and move already transfer such items, so failing here made transfer
+    // the odd one out. Fall back to the snapshot the client sends alongside the
+    // id (it comes from the same warehouse row the balance is read from), and
+    // only give up when there is nothing to identify the product with at all.
+    const fallbackSku = (input.sku || "").trim();
+    const fallbackBarcode = (input.barcode || "").trim();
+    // Only the caller-supplied sku/barcode count as identification. Deriving one
+    // from product_id would let any unknown id through, and the balance check
+    // below is what ultimately proves the SKU is real stock in the source warehouse.
+    if (!fallbackSku && !fallbackBarcode) {
+      throw new StockNotFoundError(`ไม่พบข้อมูลสินค้าสำหรับรหัส "${input.product_id}"`);
+    }
+    prod = {
+      product_id: cleanProdId || `prod-${fallbackSku}`,
+      sku: fallbackSku || fallbackBarcode,
+      barcode: fallbackBarcode || fallbackSku,
+      product_name: (input.product_name || "").trim() || `สินค้า ${fallbackSku || fallbackBarcode}`,
+      category: "ทั่วไป",
+      base_unit: "ชิ้น",
+      minimum_stock: 0,
+      description: "",
+      active: true,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+  }
+
+  const rawFromLoc = input.from_location_id || prod.location || "";
+  const rawToLoc = input.to_location_id || "";
+
+  const finalFromLocId = rawFromLoc.trim();
+  const finalToLocId = rawToLoc.trim();
+
+  // Check TOTAL warehouse stock across all locations in source warehouse
+  const currentWarehouseBalance = typeof repo.movements.getWarehouseBalance === "function"
+    ? await repo.movements.getWarehouseBalance(prod.product_id, fromWh.warehouse_id)
+    : await repo.movements.getBalance(prod.product_id, fromWh.warehouse_id, rawFromLoc);
+
+  const prodSnapshotQty = Number(prod.quantity ?? prod.total_quantity ?? 0);
+  // Ledger (movements + summary) is the source of truth; the PRODUCTS snapshot only fills in
+  // when this warehouse has no balance signal at all (initial import, no ledger rows yet)
+  let effectiveBalance = currentWarehouseBalance;
+  if (effectiveBalance <= 0 && prodSnapshotQty > effectiveBalance) {
+    effectiveBalance = prodSnapshotQty;
+  }
+
+  if (effectiveBalance < input.qty) {
+    throw new InsufficientStockError(
+      `ยอดคงเหลือรวมสินค้าในโกดังต้นทาง (${effectiveBalance}) ไม่เพียงพอสำหรับจำนวนที่ต้องการย้าย (${input.qty})`
+    );
+  }
+
+  const finalBarcode =
+    (input.barcode && input.barcode.trim() !== "-" && input.barcode.trim() !== "" ? input.barcode.trim() : "") ||
+    (prod.barcode && prod.barcode.trim() !== "-" && prod.barcode.trim() !== "" ? prod.barcode.trim() : "") ||
+    prod.sku ||
+    cleanProdId;
+
+  const finalSku = (input.sku && input.sku.trim() ? input.sku.trim() : "") || prod.sku || cleanProdId.replace(/^prod-/, "");
+  const finalProdName = (input.product_name && input.product_name.trim() ? input.product_name.trim() : "") || prod.product_name || `สินค้า ${finalSku}`;
+  return {
+    from_warehouse_id: fromWh.warehouse_id,
+    to_warehouse_id: toWh.warehouse_id,
+    from_location_id: finalFromLocId,
+    to_location_id: finalToLocId,
+    product_id: prod.product_id,
+    sku: finalSku,
+    barcode: finalBarcode,
+    product_name: finalProdName,
+    base_unit: prod.base_unit || "ชิ้น",
+    qty: input.qty,
+  };
+}
+
 export async function createTransfer(
   deps: StockUseCaseDeps,
   input: CreateTransferInput & { user_id: string; role?: string; correlation_id?: string; warehouse_access?: string | string[] }
@@ -77,111 +191,9 @@ export async function createTransfer(
     warehouseId: input.from_warehouse_id,
     payload: input,
     execute: async ({ repo }) => {
-      const fromWh = await findWarehouse(repo, input.from_warehouse_id);
-      const toWh = await findWarehouse(repo, input.to_warehouse_id);
-      if (!fromWh || !toWh) {
-        throw new StockNotFoundError("ไม่พบโกดังต้นทางหรือโกดังปลายทาง");
-      }
-
-      // Lookup product by product_id, SKU or Barcode to snapshot product details
-      const cleanProdId = (input.product_id || "").trim();
-      let prod = await repo.products.findById(cleanProdId);
-      if (!prod) {
-        prod = await repo.products.findBySku(cleanProdId);
-      }
-      if (!prod) {
-        // Fallback: check if product_id without 'prod-' prefix matches SKU
-        const cleanSku = cleanProdId.replace(/^prod-/, "");
-        prod = await repo.products.findBySku(cleanSku);
-      }
-      if (!prod) {
-        // Fallback: lookup by barcode (e.g. 13-digit barcode)
-        prod = await repo.products.findByBarcode(cleanProdId);
-      }
-      if (!prod && input.barcode) {
-        prod = await repo.products.findByBarcode(input.barcode.trim());
-      }
-      if (!prod && input.sku) {
-        const inputSku = input.sku.trim();
-        prod =
-          (await repo.products.findBySku(inputSku)) ||
-          (await repo.products.findById(inputSku));
-      }
-      if (!prod) {
-        // The PRODUCTS master sheet is not the source of truth for stock: a SKU can
-        // hold real stock in a warehouse sheet without ever being registered there.
-        // Issue and move already transfer such items, so failing here made transfer
-        // the odd one out. Fall back to the snapshot the client sends alongside the
-        // id (it comes from the same warehouse row the balance is read from), and
-        // only give up when there is nothing to identify the product with at all.
-        const fallbackSku = (input.sku || "").trim();
-        const fallbackBarcode = (input.barcode || "").trim();
-        // Only the caller-supplied sku/barcode count as identification. Deriving one
-        // from product_id would let any unknown id through, and the balance check
-        // below is what ultimately proves the SKU is real stock in the source warehouse.
-        if (!fallbackSku && !fallbackBarcode) {
-          throw new StockNotFoundError(`ไม่พบข้อมูลสินค้าสำหรับรหัส "${input.product_id}"`);
-        }
-        prod = {
-          product_id: cleanProdId || `prod-${fallbackSku}`,
-          sku: fallbackSku || fallbackBarcode,
-          barcode: fallbackBarcode || fallbackSku,
-          product_name: (input.product_name || "").trim() || `สินค้า ${fallbackSku || fallbackBarcode}`,
-          category: "ทั่วไป",
-          base_unit: "ชิ้น",
-          minimum_stock: 0,
-          description: "",
-          active: true,
-          created_at: new Date().toISOString(),
-          updated_at: new Date().toISOString(),
-        };
-      }
-
-      const rawFromLoc = input.from_location_id || prod.location || "";
-      const rawToLoc = input.to_location_id || "";
-
-      const finalFromLocId = rawFromLoc.trim();
-      const finalToLocId = rawToLoc.trim();
-
-      // Check TOTAL warehouse stock across all locations in source warehouse
-      const currentWarehouseBalance = typeof repo.movements.getWarehouseBalance === "function"
-        ? await repo.movements.getWarehouseBalance(prod.product_id, fromWh.warehouse_id)
-        : await repo.movements.getBalance(prod.product_id, fromWh.warehouse_id, rawFromLoc);
-
-      const prodSnapshotQty = Number(prod.quantity ?? prod.total_quantity ?? 0);
-      // Ledger (movements + summary) is the source of truth; the PRODUCTS snapshot only fills in
-      // when this warehouse has no balance signal at all (initial import, no ledger rows yet)
-      let effectiveBalance = currentWarehouseBalance;
-      if (effectiveBalance <= 0 && prodSnapshotQty > effectiveBalance) {
-        effectiveBalance = prodSnapshotQty;
-      }
-
-      if (effectiveBalance < input.qty) {
-        throw new InsufficientStockError(
-          `ยอดคงเหลือรวมสินค้าในโกดังต้นทาง (${effectiveBalance}) ไม่เพียงพอสำหรับจำนวนที่ต้องการย้าย (${input.qty})`
-        );
-      }
-
-      const finalBarcode =
-        (input.barcode && input.barcode.trim() !== "-" && input.barcode.trim() !== "" ? input.barcode.trim() : "") ||
-        (prod.barcode && prod.barcode.trim() !== "-" && prod.barcode.trim() !== "" ? prod.barcode.trim() : "") ||
-        prod.sku ||
-        cleanProdId;
-
-      const finalSku = (input.sku && input.sku.trim() ? input.sku.trim() : "") || prod.sku || cleanProdId.replace(/^prod-/, "");
-      const finalProdName = (input.product_name && input.product_name.trim() ? input.product_name.trim() : "") || prod.product_name || `สินค้า ${finalSku}`;
-
+      const item = await resolveTransferItem(repo, input);
       const notePayload = JSON.stringify({
-        from_warehouse_id: fromWh.warehouse_id,
-        to_warehouse_id: toWh.warehouse_id,
-        from_location_id: finalFromLocId,
-        to_location_id: finalToLocId,
-        product_id: prod.product_id,
-        sku: finalSku,
-        barcode: finalBarcode,
-        product_name: finalProdName,
-        base_unit: prod.base_unit || "ชิ้น",
-        qty: input.qty,
+        ...item,
         moved_by: input.moved_by || "",
         assigned_to_user_id: input.assigned_to_user_id || "",
         assigned_to_name: input.assigned_to_name || input.moved_by || "",
@@ -210,7 +222,43 @@ export async function createTransfer(
   });
 }
 
+export async function editPendingTransfer(
+  { repo }: StockUseCaseDeps,
+  id: string,
+  input: EditTransferInput,
+  actor: { id: string; role: string }
+): Promise<Document> {
+  if (actor.role !== "ADMIN") throw new UnauthorizedStockOperationError("เฉพาะแอดมินเท่านั้นที่แก้ไขใบเบิกได้");
+  if (!repo.documents.mutate) throw new Error("Document mutations unavailable");
+  const updated = await repo.documents.mutate(id, async (doc) => {
+    const meta = parseTransferMetadata(doc.note);
+    if (doc.document_type !== "TRANSFER" || doc.status !== "PENDING" ||
+        meta.kind === "LEGACY_IMPORT_REFERENCE" || meta.status === "WAITING_APPROVAL") {
+      throw new InvalidTransferStateError("แก้ไขได้เฉพาะใบเบิกที่ยังไม่ได้ส่งรออนุมัติ");
+    }
+    if ((meta.edit_revision ?? 0) !== input.edit_revision) {
+      throw new InvalidTransferStateError("ใบเบิกนี้มีการแก้ไขแล้ว กรุณาเปิดรายการล่าสุดอีกครั้ง");
+    }
+    const item = await resolveTransferItem(repo, input);
+    return { note: JSON.stringify({
+      ...meta,
+      ...item,
+      current_step: 0,
+      current_step_text: undefined,
+      last_active_at: undefined,
+      last_active_user_id: undefined,
+      source_allocations: [],
+      edit_revision: input.edit_revision + 1,
+      edited_by: actor.id,
+      edited_at: new Date().toISOString(),
+    }) };
+  });
+  if (!updated) throw new StockNotFoundError("ไม่พบใบเบิกสินค้า");
+  return updated;
+}
+
 interface SubmitTransferMoveInput {
+  editRevision?: number;
   fromLocationId?: string;
   toLocationId?: string;
   sourceAllocations?: Array<{ location_id: string; qty: number }>;
@@ -235,6 +283,10 @@ function buildTransferSubmissionUpdates(
   try {
     meta = JSON.parse(doc.note || "{}") as Record<string, any>;
   } catch {}
+
+  if ((meta.edit_revision ?? 0) !== (input.editRevision ?? 0)) {
+    throw new InvalidTransferStateError("ใบเบิกมีการแก้ไข กรุณาปิดแล้วเปิดใบล่าสุดเพื่อสแกนอีกครั้ง");
+  }
 
   const rawAllocations = Array.isArray(input.sourceAllocations) && input.sourceAllocations.length > 0
     ? input.sourceAllocations

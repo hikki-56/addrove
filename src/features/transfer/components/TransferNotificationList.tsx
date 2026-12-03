@@ -3,7 +3,8 @@
 import React from "react";
 import type { TransferNotification } from "@/lib/transfer-notification-utils";
 import { getInStockSourceLocations, isUsableLocationCode, parseTransferMetadata } from "@/lib/transfer-notification-utils";
-import type { Product } from "@/types/models";
+import TransferTaskEditor from "./TransferTaskEditor";
+import type { Product, Warehouse } from "@/types/models";
 import { M3Banner, M3Empty } from "@/components/ui/m3";
 import { SolarAltArrowRight, SolarArrowRight, SolarBox, SolarCheckCircle, SolarClose } from "@/components/icons";
 
@@ -11,6 +12,7 @@ export interface TransferNotificationListProps {
   notifications: TransferNotification[];
   isAdmin: boolean;
   products?: Product[];
+  editWarehouses?: Warehouse[];
   onSelectTask: (task: TransferNotification) => void;
   onCancelTask?: (e: React.MouseEvent, task: TransferNotification) => void;
   onApproveTask?: (task: TransferNotification) => void;
@@ -48,6 +50,7 @@ export default function TransferNotificationList({
   notifications,
   isAdmin,
   products,
+  editWarehouses,
   onSelectTask,
   onCancelTask,
   onApproveTask,
@@ -59,6 +62,8 @@ export default function TransferNotificationList({
   errorBanner,
   onDismissError,
 }: TransferNotificationListProps) {
+  const [editing, setEditing] = React.useState<TransferNotification | null>(null);
+  const [saved, setSaved] = React.useState("");
   const resolveProductLocation = (t: TransferNotification): string => {
     // 0. แสดงเฉพาะชั้นวางที่ยังมีสต็อกเหลืออยู่จริง (ตัดชั้นวางที่เคยสแกน/หยิบจนหมดไปแล้วออก)
     const liveLocs = getInStockSourceLocations(t, products);
@@ -149,6 +154,7 @@ export default function TransferNotificationList({
         </M3Banner>
       )}
 
+      {saved && <p role="status" className="m3-label m3-label-success">{saved}</p>}
       {/* Task Cards List */}
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 lg:gap-5">
         {notifications.map((t) => {
@@ -164,6 +170,12 @@ export default function TransferNotificationList({
           const isApproving = approvingId === t.id;
           const isWaitingApproval = t.status === "WAITING_APPROVAL";
           const step = t.current_step || 0; // 0 = Pending, 1 = Scan Prod, 2 = Source Pick, 3 = Dest Putaway, 4 = Done
+
+          if (isAdmin && editWarehouses && editing?.id === t.id) {
+            return <TransferTaskEditor key={t.id} task={editing} warehouses={editWarehouses}
+              onCancel={() => setEditing(null)}
+              onSaved={() => { setEditing(null); setSaved(`บันทึกการแก้ไข ${t.doc_no || t.sku} แล้ว`); }} />;
+          }
 
           // Step badge config — pill แบบ premium: slate = ยังไม่เริ่ม, amber = กำลังดำเนินการ/รออนุมัติ, green = เสร็จสิ้น
           const stepConfig = isWaitingApproval
@@ -254,6 +266,9 @@ export default function TransferNotificationList({
                 </div>
               </div>
 
+              {Boolean(t.edit_revision) && !isWaitingApproval && step === 0 && (
+                <p className="text-sm text-m3-grey-700">ใบเบิกมีการแก้ไข โปรดตรวจของที่หยิบไว้และสแกนตามรายการล่าสุด</p>
+              )}
               {/* Product Info & Quantity Row */}
               <div className="flex items-start justify-between gap-4">
                 <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-m3-grey-200 text-m3-grey-500">
@@ -431,7 +446,13 @@ export default function TransferNotificationList({
                       </span>
                     </div>
 
-                    <div className="flex items-center gap-2.5 ml-auto">
+                    <div className="ml-auto flex flex-wrap items-center gap-2.5">
+                      {isAdmin && editWarehouses && (
+                        <button type="button" className="m3-btn m3-btn-outline h-11 px-4"
+                          disabled={isCancelling} onClick={() => { setSaved(""); setEditing(t); }}>
+                          แก้ไขรายการ
+                        </button>
+                      )}
                       {isAdmin && onCancelTask && (
                         <button
                           type="button"

@@ -41,6 +41,23 @@ describe("transfer notifications & warehouse detection", () => {
     delete (globalThis as any).sessionStorage;
   });
 
+  it("applies edits immediately and ignores a late poll with an older revision", () => {
+    const first = { document_id: "transfer-a", document_no: "TRF-A", status: "PENDING", created_at: "2025-01-01",
+      note: JSON.stringify({ product_id: "old", sku: "OLD", qty: 1, from_location_id: "A9" }) };
+    const other = { ...first, document_id: "transfer-b", document_no: "TRF-B" };
+    const edited = { ...first, note: JSON.stringify({ edit_revision: 1, product_id: "new", sku: "NEW", qty: 12 }) };
+    syncServerTransferNotifications([first, other]);
+    syncServerTransferNotifications([edited], { partial: true });
+    syncServerTransferNotifications([first, other]);
+    const tasks = getPendingTransferNotifications();
+    expect(tasks).toHaveLength(2);
+    expect(tasks.find(task => task.id === first.document_id)).toMatchObject({ sku: "NEW", qty: 12, edit_revision: 1 });
+    expect(tasks.find(task => task.id === first.document_id)?.from_location_id).toBeUndefined();
+    const revisedNote = JSON.parse(edited.note);
+    syncServerTransferNotifications([{ ...edited, note: JSON.stringify({ ...revisedNote, current_step: 2 }) }, other]);
+    expect(getPendingTransferNotifications().find(task => task.id === first.document_id)?.current_step).toBe(2);
+  });
+
   it("syncs a large completion history once without flooding shared UI subscribers", () => {
     const pending = { document_id: "pending-fixture", document_no: "TRF-PENDING", status: "PENDING",
       product_id: "prod-fixture", sku: "SKU-FIXTURE", product_name: "Fixture", created_at: new Date().toISOString() };

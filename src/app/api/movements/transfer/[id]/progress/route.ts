@@ -17,7 +17,8 @@ function buildProgressUpdate(
   document: Readonly<Document>,
   step: number,
   stepText: string,
-  actorId: string
+  actorId: string,
+  revision: number
 ): Partial<Document> | null {
   if (document.status !== "PENDING") return null;
 
@@ -30,6 +31,7 @@ function buildProgressUpdate(
     meta.original_note = document.note;
   }
 
+  if ((meta.edit_revision ?? 0) !== revision) return null;
   const currentStep = Number(meta.current_step) || 0;
   if (currentStep > step) return null;
 
@@ -81,7 +83,7 @@ async function handlePATCH(
     const repo = getRepository();
     let persisted = false;
     const mutateProgress = (document: Readonly<Document>) => {
-      const updates = buildProgressUpdate(document, step, stepText, actor.id);
+      const updates = buildProgressUpdate(document, step, stepText, actor.id, body.edit_revision ?? 0);
       persisted = Boolean(updates);
       return updates;
     };

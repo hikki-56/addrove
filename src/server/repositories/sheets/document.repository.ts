@@ -39,7 +39,7 @@ function rowToDocument(row: string[]): Document {
       let meta: Record<string, unknown>;
       try { meta = JSON.parse(document.note || "{}"); }
       catch { meta = { original_note: document.note }; }
-      if (progress.kind === "stockify-transfer-progress-v1" && Number(progress.current_step) >= (Number(meta.current_step) || 0)) {
+      if (progress.kind === "stockify-transfer-progress-v1" && (progress.edit_revision ?? 0) === (meta.edit_revision ?? 0) && Number(progress.current_step) >= (Number(meta.current_step) || 0)) {
         document.note = JSON.stringify({ ...meta,
           current_step: progress.current_step, current_step_text: progress.current_step_text,
           last_active_at: progress.last_active_at, last_active_user_id: progress.last_active_user_id,
@@ -313,6 +313,7 @@ export class SheetsDocumentRepository implements IDocumentRepository {
       const meta = JSON.parse(updates.note);
       const progress = JSON.stringify({
         kind: "stockify-transfer-progress-v1",
+        edit_revision: meta.edit_revision,
         current_step: meta.current_step,
         current_step_text: meta.current_step_text,
         last_active_at: meta.last_active_at,

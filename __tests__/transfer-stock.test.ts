@@ -35,6 +35,7 @@ jest.mock("@/server/google-sheets/client", () => {
 
 import {
   createTransfer,
+  editPendingTransfer,
   completeTransfer,
   cancelTransfer,
   submitTransferMove,
@@ -246,6 +247,40 @@ describe("transferStock Use Cases & Authorization Rules", () => {
 
   beforeEach(() => {
     repo = new MockStockRepo();
+  });
+
+  test("only an admin can edit a pending transfer during picking and staff must submit the current revision", async () => {
+    const input = CreateTransferSchema.parse({
+      product_id: mockProduct.product_id, qty: 3, from_warehouse_id: "wh-1", to_warehouse_id: "wh-2",
+      note: "เก็บไว้", assigned_to_user_id: "staff-1",
+    });
+    const doc = await createTransfer({ repo }, { ...input, user_id: "creator" });
+    Object.assign(repo.documents, {
+      mutate: async (id: string, change: import("@/server/repositories/interfaces").DocumentMutator) => {
+        const found = await repo.documents.findById(id);
+        return found && Object.assign(found, await change(found));
+      },
+    });
+    const admin = { id: "admin", role: "ADMIN" };
+    const edit = { ...input, qty: 8, edit_revision: 0 };
+    for (const role of ["WAREHOUSE_STAFF", "APPROVER", "VIEWER"]) {
+      await expect(editPendingTransfer({ repo }, doc.document_id, edit, { ...admin, role })).rejects.toBeInstanceOf(UnauthorizedStockOperationError);
+    }
+    await expect(editPendingTransfer({ repo }, doc.document_id, { ...edit, qty: 101 }, admin)).rejects.toThrow("ไม่เพียงพอ");
+    const saved = await editPendingTransfer({ repo }, doc.document_id, edit, admin);
+    expect(saved.document_no).toBe(doc.document_no);
+    expect(repo.documentsList).toHaveLength(1);
+    expect(repo.movementsList).toHaveLength(0);
+    expect(JSON.parse(saved.note)).toMatchObject({ qty: 8, assigned_to_user_id: "staff-1", original_note: "เก็บไว้", edit_revision: 1 });
+    await expect(editPendingTransfer({ repo }, doc.document_id, edit, admin)).rejects.toThrow("มีการแก้ไขแล้ว");
+    await expect(submitTransferMove({ repo }, doc.document_id, {})).rejects.toThrow("ใบเบิกมีการแก้ไข");
+    doc.note = JSON.stringify({ ...JSON.parse(doc.note), current_step: 3, source_allocations: [{ location_id: "A1", qty: 8 }] });
+    const revised = await editPendingTransfer({ repo }, doc.document_id, { ...edit, qty: 6, edit_revision: 1 }, admin);
+    expect(JSON.parse(revised.note)).toMatchObject({ qty: 6, current_step: 0, source_allocations: [], edit_revision: 2 });
+    await expect(submitTransferMove({ repo }, doc.document_id, { editRevision: 1 })).rejects.toThrow("ใบเบิกมีการแก้ไข");
+    await submitTransferMove({ repo }, doc.document_id, { editRevision: 2, userId: "staff-1" });
+    expect(doc.status).toBe("WAITING_APPROVAL");
+    await expect(editPendingTransfer({ repo }, doc.document_id, { ...edit, edit_revision: 1 }, admin)).rejects.toThrow("ยังไม่ได้ส่งรออนุมัติ");
   });
 
   test.each([false, true])("submission rejects an acknowledged write that did not persist (mutate=%s)", async (useMutate) => {

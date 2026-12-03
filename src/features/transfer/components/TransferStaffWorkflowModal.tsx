@@ -243,9 +243,9 @@ export default function TransferStaffWorkflowModal({
     // step 4 ถูกบันทึกพร้อมข้อความ canonical จาก handleSubmitTransfer แล้ว —
     // ห้ามเขียนทับด้วยการเรียกซ้ำที่ไม่มี stepText
     if (selectedTask?.id && staffStep && staffStep !== 4) {
-      updateTransferTaskProgress(selectedTask.id, staffStep);
+      updateTransferTaskProgress(selectedTask.id, staffStep, undefined, selectedTask.edit_revision);
     }
-  }, [selectedTask?.id, staffStep]);
+  }, [selectedTask?.id, selectedTask?.edit_revision, staffStep]);
 
   useEscapeKey(!!selectedTask && mounted && cameraTarget === null, onClose);
 

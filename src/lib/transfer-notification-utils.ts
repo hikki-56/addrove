@@ -4,6 +4,7 @@ import type { Product } from "@/types/models";
 export interface TransferNotification {
   id: string;
   doc_no?: string;
+  edit_revision?: number;
   product_id: string;
   product_name: string;
   sku: string;
@@ -439,7 +440,7 @@ export function markTransferWaitingApproval(
 const progressSyncChains = new Map<string, Promise<void>>();
 const progressSyncSignatures = new Map<string, string>();
 
-export function updateTransferTaskProgress(id: string, step: number, stepText?: string) {
+export function updateTransferTaskProgress(id: string, step: number, stepText?: string, revision = 0) {
   if (typeof window === "undefined" || !id) return;
   try {
     const existing = getTransferNotifications();
@@ -458,6 +459,7 @@ export function updateTransferTaskProgress(id: string, step: number, stepText?: 
     const target = existing.find(
       (item) => item.id && String(item.id).trim().toLowerCase() === targetLower
     );
+    if ((target?.edit_revision ?? 0) !== revision) return;
     const progressUnchanged = Boolean(
       target &&
       target.current_step === step &&
@@ -479,7 +481,7 @@ export function updateTransferTaskProgress(id: string, step: number, stepText?: 
       broadcastTransferChange();
     }
 
-    const syncSignature = JSON.stringify([step, resolvedStepText]);
+    const syncSignature = JSON.stringify([revision, step, resolvedStepText]);
     if (progressSyncSignatures.get(targetLower) === syncSignature) return;
     progressSyncSignatures.set(targetLower, syncSignature);
 
@@ -508,7 +510,7 @@ export function updateTransferTaskProgress(id: string, step: number, stepText?: 
         const response = await fetch(`/api/movements/transfer/${encodeURIComponent(id)}/progress`, {
           method: "PATCH",
           headers,
-          body: JSON.stringify({ step, step_text: resolvedStepText }),
+          body: JSON.stringify({ step, step_text: resolvedStepText, edit_revision: revision || undefined }),
         });
         if (!response.ok) throw new Error(`Progress sync failed with HTTP ${response.status}`);
       } catch (err) {
@@ -761,7 +763,7 @@ export function clearAllTransferNotifications() {
   } catch {}
 }
 
-export function syncServerTransferNotifications(serverDocs: Array<Record<string, any>>) {
+export function syncServerTransferNotifications(serverDocs: Array<Record<string, any>>, options?: { partial: boolean }) {
   if (typeof window === "undefined" || !Array.isArray(serverDocs)) return;
   try {
     const serverDoneDocIds = new Set<string>();
@@ -847,6 +849,7 @@ export function syncServerTransferNotifications(serverDocs: Array<Record<string,
 
       serverMappedTasks.push({
         id: docId || String(`trf-${Date.now()}`),
+        edit_revision: meta.edit_revision,
         doc_no: String(doc.document_no || doc.document_id || ""),
         product_id: prodId || "trf-item",
         product_name: productName || (sku ? `สินค้า ${sku}` : "รายการย้ายสินค้า"),
@@ -896,6 +899,15 @@ export function syncServerTransferNotifications(serverDocs: Array<Record<string,
       const idLower = String(serverTask.id).trim().toLowerCase();
       const existingTask = updatedMap.get(idLower);
 
+      if (existingTask && serverTask.status === "PENDING") {
+        const localRevision = existingTask.edit_revision ?? 0;
+        const serverRevision = serverTask.edit_revision ?? 0;
+        if (serverRevision < localRevision) continue;
+        if (serverRevision > localRevision && existingTask.status !== "WAITING_APPROVAL") {
+          updatedMap.set(idLower, serverTask);
+          continue;
+        }
+      }
       if (existingTask) {
         // คงค่าข้อมูลสินค้าเดิมไว้เมื่อ server ส่งมาเป็นค่าว่าง/dummy
         // (note ในชีตโดนเขียนทับจน parse ไม่ได้ — ห้ามให้ sync ลบ sku/barcode ที่เคยแสดงอยู่ทิ้ง)
@@ -927,6 +939,7 @@ export function syncServerTransferNotifications(serverDocs: Array<Record<string,
               : serverTask.status;
 
         // ตำแหน่ง/ผู้เบิกที่พนักงานสแกนไว้ตอน submit — server ส่งว่างเมื่อ note โดนทับ ห้ามลบของเดิม
+        const progress = (serverTask.current_step ?? 0) > (existingTask.current_step ?? 0) ? serverTask : existingTask;
         const merged: TransferNotification = {
           ...serverTask,
           product_id: !serverHasProduct && existingHasProduct ? existingPid : serverTask.product_id,
@@ -947,9 +960,9 @@ export function syncServerTransferNotifications(serverDocs: Array<Record<string,
           assigned_to_name: !serverTask.assigned_to_name?.trim() ? existingTask.assigned_to_name : serverTask.assigned_to_name,
           note: keepExistingNote ? existingTask.note : serverTask.note,
           status: mergedStatus,
-          current_step: existingTask.current_step !== undefined ? existingTask.current_step : serverTask.current_step,
-          current_step_text: existingTask.current_step_text || serverTask.current_step_text,
-          last_active_at: existingTask.last_active_at || serverTask.last_active_at,
+          current_step: progress.current_step ?? serverTask.current_step,
+          current_step_text: progress.current_step_text || serverTask.current_step_text,
+          last_active_at: progress.last_active_at || serverTask.last_active_at,
           created_by_name: existingTask.created_by_name || serverTask.created_by_name,
         };
         updatedMap.set(idLower, merged);
@@ -970,7 +983,7 @@ export function syncServerTransferNotifications(serverDocs: Array<Record<string,
       const isServerSynced = itemId && serverActiveDocIds.has(itemId);
       const createdAt = new Date(item.created_at || 0).getTime();
       const ageMs = Date.now() - createdAt;
-      if (!isServerSynced && ageMs > 180000) return false;
+      if (!options?.partial && !isServerSynced && ageMs > 180000) return false;
 
       return true;
     });
