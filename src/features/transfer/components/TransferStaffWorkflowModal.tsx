@@ -259,13 +259,13 @@ export default function TransferStaffWorkflowModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[99999] bg-white overflow-y-auto overscroll-y-contain flex flex-col w-full h-[100dvh]"
+      className="fixed inset-0 z-[99999] bg-white overflow-y-auto overscroll-y-contain flex flex-col w-full h-[100dvh] md:items-center md:justify-center md:overflow-hidden md:bg-m3-grey-800/48 md:p-6"
       style={{ WebkitOverflowScrolling: "touch" }}
     >
-      <div className="mx-auto flex min-h-full w-full max-w-lg min-w-0 flex-col bg-white pb-28 sm:pb-10">
+      <div className="mx-auto flex min-h-full w-full max-w-lg min-w-0 flex-col bg-white pb-28 sm:pb-10 md:min-h-0 md:max-h-full md:max-w-[560px] md:overflow-y-auto md:overscroll-y-contain md:rounded-2xl md:pb-6 md:shadow-m3-dropdown">
         <div className="space-y-5">
           {/* Header (M14) */}
-          <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-[rgba(145,158,171,0.2)] bg-white/95 px-4 py-3 sm:px-6">
+          <div className="sticky top-0 z-10 flex items-center gap-3 border-b border-[rgba(145,158,171,0.2)] bg-white/95 px-4 py-3 sm:px-6 md:rounded-t-2xl">
             <button
               type="button"
               onClick={onClose}

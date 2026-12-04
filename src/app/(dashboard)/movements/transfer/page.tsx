@@ -94,14 +94,12 @@ export default function TransferPage() {
     }
   }, [authStatus, authUser, router]);
 
-  const containerWidth = "max-w-4xl lg:max-w-5xl";
-
   if (authStatus !== "loading" && authUser?.role === "WAREHOUSE_STAFF") {
     return null;
   }
 
   return (
-    <div className={`${containerWidth} mx-auto w-full px-3 sm:px-6 pt-2 pb-20 sm:pt-4 sm:pb-8 space-y-4`}>
+    <div className="w-full space-y-4">
       {warehouseError && (
         <M3Banner
           tone="error"
@@ -121,10 +119,10 @@ export default function TransferPage() {
           <span className="m3-label m3-label-warning shrink-0">รออนุมัติ {waitingApprovalTasks.length} รายการ</span>
         </div>
       ) : (
-        /* แท็บ: สร้างใบเบิก / รายการที่ต้องไปเบิก / รออนุมัติ — มือถือเป็นปุ่มเม็ดยา, จอใหญ่เป็นแท็บขีดเส้นใต้ (D17) */
+        /* แท็บ: สร้างใบเบิก / รายการที่ต้องไปเบิก / รออนุมัติ — แท็บขีดเส้นใต้ในการ์ดขาวทุกขนาดจอ */
         <nav
           aria-label="โหมดเบิกสินค้า"
-          className="-mx-3 flex gap-2 overflow-x-auto px-3 pb-0.5 sm:mx-0 sm:gap-8 sm:overflow-visible sm:rounded-2xl sm:bg-white sm:px-6 sm:pb-0 sm:shadow-m3-card"
+          className="flex gap-4 overflow-x-auto rounded-2xl bg-white px-4 shadow-m3-card sm:gap-8 sm:overflow-visible sm:px-6"
         >
           {(
             [
@@ -142,10 +140,10 @@ export default function TransferPage() {
                   type="button"
                   onClick={() => setActiveMode(t.mode)}
                   aria-current={active ? "page" : undefined}
-                  className={`relative flex h-11 shrink-0 cursor-pointer items-center gap-2 rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors sm:h-14 sm:rounded-none sm:px-0 sm:after:absolute sm:after:inset-x-0 sm:after:bottom-0 sm:after:h-0.5 sm:after:rounded-full ${
+                  className={`relative flex h-12 shrink-0 cursor-pointer items-center gap-1.5 px-0 text-[13px] font-semibold whitespace-nowrap transition-colors after:absolute after:inset-x-0 after:bottom-0 after:h-0.5 after:rounded-full sm:h-14 sm:gap-2 sm:text-sm ${
                     active
-                      ? "text-m3-grey-800 max-sm:bg-m3-grey-800 max-sm:text-white sm:after:bg-m3-grey-800"
-                      : "text-m3-grey-600 hover:text-m3-grey-800 max-sm:bg-m3-grey-200"
+                      ? "text-m3-grey-800 after:bg-m3-grey-800"
+                      : "text-m3-grey-600 hover:text-m3-grey-800"
                   }`}
                 >
                   <span>{t.label}</span>
@@ -182,6 +180,7 @@ export default function TransferPage() {
         />
       ) : activeMode === "WAITING_APPROVAL" ? (
         <TransferNotificationList
+          key="waiting-approval"
           notifications={waitingApprovalTasks}
           isAdmin={canApprove}
           products={transferHook.fromWhProducts.length > 0 ? transferHook.fromWhProducts : products}
@@ -204,6 +203,7 @@ export default function TransferPage() {
       ) : (
         /* activeMode === "STAFF_EXECUTE" */
         <TransferNotificationList
+          key="pending-tasks"
           notifications={pendingTasks}
           editWarehouses={isAdmin ? warehouses : undefined}
           isAdmin={isAdmin}

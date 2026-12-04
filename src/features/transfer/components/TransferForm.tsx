@@ -119,8 +119,10 @@ export default function TransferForm({
           </div>
         </div>
 
+        {/* ≥lg 2 คอลัมน์: ซ้าย = ค้นหา/ผู้สร้าง/แบนเนอร์/ปุ่มสร้าง · ขวา = รายการสินค้า; <lg คอลัมน์เดียวตามลำดับเดิม */}
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-[5fr_7fr] lg:grid-rows-[auto_auto_auto_1fr] lg:gap-x-8">
         {/* Product Selection */}
-        <div className="space-y-2">
+        <div className="space-y-2 lg:col-start-1 lg:row-start-1">
           <div className="text-sm font-bold text-m3-grey-800">
             เลือกสินค้าที่จะเบิก <span className="text-m3-error-dark">*</span>
           </div>
@@ -140,7 +142,7 @@ export default function TransferForm({
         </div>
 
         {/* Selected Items List */}
-        <div className="space-y-3">
+        <div className="min-w-0 space-y-3 lg:col-start-2 lg:row-span-4 lg:row-start-1">
           <div className="flex items-center justify-between">
             <span className="text-sm font-bold text-m3-grey-800">
               รายการสินค้าที่จะเบิก {totalItemsCount > 0 && `(${totalItemsCount} รายการ / ${totalUnits.toLocaleString()} ชิ้น)`}
@@ -155,11 +157,11 @@ export default function TransferForm({
           {totalItemsCount === 0 ? (
             <M3Empty title="ยังไม่ได้เลือกสินค้า" icon={<SolarBox size={32} />} />
           ) : (
-            <div className="max-h-[420px] space-y-3 overflow-y-auto pr-0.5">
+            <div className="space-y-3 lg:max-h-[420px] lg:overflow-y-auto lg:pr-0.5">
               {selectedItems.map((item, idx) => (
                 <div
                   key={`sel-item-${item.product_id}-${idx}`}
-                  className="flex flex-col gap-3 rounded-xl border border-[rgba(145,158,171,0.2)] p-4 sm:flex-row sm:items-center"
+                  className="flex flex-col gap-3 rounded-xl border border-[rgba(145,158,171,0.2)] p-4 sm:flex-row sm:items-center sm:justify-between"
                 >
                   <div className="flex min-w-0 flex-1 items-center gap-3">
                     <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-m3-grey-200 text-m3-grey-500">
@@ -167,17 +169,17 @@ export default function TransferForm({
                     </span>
                     <div className="min-w-0 flex-1">
                       <div className="line-clamp-2 text-sm font-bold text-m3-grey-800">{item.product_name}</div>
-                      <div className="mt-0.5 truncate text-xs tabular-nums text-m3-grey-500">
+                      <div className="mt-0.5 text-xs tabular-nums break-words text-m3-grey-500">
                         บาร์โค้ด {item.barcode || item.sku}
                         {item.sku && item.sku !== (item.barcode || item.sku) ? ` · SKU ${item.sku}` : ""}
+                      </div>
+                      <div className="mt-0.5 text-xs text-m3-grey-600">
+                        คงเหลือ: <span className="font-bold tabular-nums text-m3-grey-800">{(item.stock_qty ?? 0).toLocaleString()} ชิ้น</span>
                       </div>
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-between gap-3 sm:justify-end">
-                    <div className="text-sm text-m3-grey-600 sm:text-right">
-                      คงเหลือ: <span className="font-bold tabular-nums text-m3-grey-800">{(item.stock_qty ?? 0).toLocaleString()} ชิ้น</span>
-                    </div>
+                  <div className="flex shrink-0 items-center gap-3">
                     <div className="flex items-center gap-2">
                     <div className="flex h-11 items-center overflow-hidden rounded-lg border border-[rgba(145,158,171,0.32)] bg-white">
                       <button
@@ -247,7 +249,7 @@ export default function TransferForm({
         </div>
 
         {/* Creator Info Display */}
-        <div className="flex items-center justify-between gap-3 rounded-xl bg-m3-grey-100 px-4 py-3 select-none">
+        <div className="flex items-center justify-between gap-3 rounded-xl bg-m3-grey-100 px-4 py-3 select-none lg:col-start-1 lg:row-start-2">
           <div className="flex min-w-0 items-center gap-3">
             <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[rgba(0,167,111,0.16)] text-m3-primary-darker">
               <SolarUsers size={20} />
@@ -260,13 +262,13 @@ export default function TransferForm({
           <input type="hidden" {...register("moved_by")} value="" />
         </div>
 
-        <M3Banner tone="info">สแกนหยิบแยกตามตำแหน่งให้ครบจำนวน</M3Banner>
+        <M3Banner tone="info" className="lg:col-start-1 lg:row-start-3">สแกนหยิบแยกตามตำแหน่งให้ครบจำนวน</M3Banner>
 
-        <div className="flex justify-end">
+        <div className="flex justify-end lg:col-start-1 lg:row-start-4 lg:self-start">
           <button
             type="submit"
             disabled={isSubmitting}
-            className="m3-btn m3-btn-primary h-12 w-full px-6 text-[15px] shadow-[0_8px_16px_rgba(0,167,111,0.24)] disabled:opacity-48 sm:w-auto"
+            className="m3-btn m3-btn-primary h-12 w-full px-6 text-[15px] shadow-[0_8px_16px_rgba(0,167,111,0.24)] disabled:opacity-48 sm:w-auto lg:w-full"
           >
             {isSubmitting
               ? "กำลังสร้างใบเบิกสินค้า..."
@@ -274,6 +276,7 @@ export default function TransferForm({
               ? `สร้างรายการเบิกสินค้า (${totalItemsCount} รายการ / ${totalUnits.toLocaleString()} ชิ้น)`
               : "สร้างรายการเบิกสินค้า"}
           </button>
+        </div>
         </div>
       </div>
     </form>

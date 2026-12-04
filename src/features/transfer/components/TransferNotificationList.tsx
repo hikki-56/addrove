@@ -6,7 +6,25 @@ import { getInStockSourceLocations, isUsableLocationCode, parseTransferMetadata 
 import TransferTaskEditor from "./TransferTaskEditor";
 import type { Product, Warehouse } from "@/types/models";
 import { M3Banner, M3Empty } from "@/components/ui/m3";
-import { SolarAltArrowRight, SolarArrowRight, SolarBox, SolarCheckCircle, SolarClose } from "@/components/icons";
+import { SolarAltArrowRight, SolarArrowRight, SolarBox, SolarCheckCircle, SolarClose, SolarMagnifier } from "@/components/icons";
+import { isLast4Query, matchesTransferSearch, splitHighlight } from "@/lib/transfer-search";
+
+/** ไฮไลต์ส่วนที่ตรงกับคำค้น (พื้น warning อ่อน) */
+function Highlight({ text, query }: { text: string; query: string }) {
+  const parts = splitHighlight(text, query);
+  if (parts.length === 1 && !parts[0].match) return <>{text}</>;
+  return (
+    <>
+      {parts.map((p, i) =>
+        p.match ? (
+          <mark key={i} className="rounded-sm bg-[rgba(255,171,0,0.24)] px-0.5 text-inherit">{p.text}</mark>
+        ) : (
+          <React.Fragment key={i}>{p.text}</React.Fragment>
+        )
+      )}
+    </>
+  );
+}
 
 export interface TransferNotificationListProps {
   notifications: TransferNotification[];
@@ -64,6 +82,16 @@ export default function TransferNotificationList({
 }: TransferNotificationListProps) {
   const [editing, setEditing] = React.useState<TransferNotification | null>(null);
   const [saved, setSaved] = React.useState("");
+  // ค้นหาฝั่ง client จากรายการของแท็บนี้ (doc_no / sku / barcode / product_name)
+  const [searchQuery, setSearchQuery] = React.useState("");
+  const trimmedQuery = searchQuery.trim();
+  const last4Search = isLast4Query(trimmedQuery);
+  // เลข 4 หลัก = ไฮไลต์เฉพาะช่องบาร์โค้ด; ช่องอื่นไม่ไฮไลต์
+  const textHighlightQuery = last4Search ? "" : trimmedQuery;
+  const filteredNotifications = React.useMemo(
+    () => (trimmedQuery ? notifications.filter((n) => matchesTransferSearch(n, trimmedQuery)) : notifications),
+    [notifications, trimmedQuery]
+  );
   const resolveProductLocation = (t: TransferNotification): string => {
     // 0. แสดงเฉพาะชั้นวางที่ยังมีสต็อกเหลืออยู่จริง (ตัดชั้นวางที่เคยสแกน/หยิบจนหมดไปแล้วออก)
     const liveLocs = getInStockSourceLocations(t, products);
@@ -155,9 +183,55 @@ export default function TransferNotificationList({
       )}
 
       {saved && <p role="status" className="m3-label m3-label-success">{saved}</p>}
+
+      {/* ช่องค้นหา + จำนวนรายการ — หน้าตาเหมือน input ของ ProductSearchInput */}
+      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+        <div className="relative w-full sm:max-w-md">
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="ค้นหา เลขที่เอกสาร / SKU / บาร์โค้ด (4 ตัวท้าย)"
+            aria-label="ค้นหารายการเบิก"
+            className="w-full rounded-lg border border-[rgba(145,158,171,0.32)] bg-white px-3.5 py-2.5 pr-9 text-sm font-medium text-m3-grey-800 transition-colors placeholder:text-m3-grey-500 hover:border-m3-grey-800 focus:border-m3-grey-800 focus:ring-1 focus:ring-m3-grey-800 focus:outline-none"
+          />
+          {searchQuery ? (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              aria-label="ล้างคำค้นหา"
+              className="absolute top-1/2 right-3 -translate-y-1/2 cursor-pointer p-1 text-m3-grey-600 hover:text-m3-grey-800"
+            >
+              <SolarClose size={16} />
+            </button>
+          ) : (
+            <SolarMagnifier size={16} className="pointer-events-none absolute top-1/2 right-3 -translate-y-1/2 text-m3-grey-500" />
+          )}
+        </div>
+        <div role="status" aria-live="polite" className="flex flex-wrap items-center gap-2 text-sm text-m3-grey-600">
+          {last4Search && <span className="m3-label m3-label-info tabular-nums">ท้ายบาร์โค้ด {trimmedQuery}</span>}
+          {trimmedQuery ? (
+            <span>
+              พบ <span className="font-bold text-m3-grey-800 tabular-nums">{filteredNotifications.length.toLocaleString()}</span> จาก {notifications.length.toLocaleString()} รายการ
+            </span>
+          ) : (
+            <span className="tabular-nums">{notifications.length.toLocaleString()} รายการ</span>
+          )}
+        </div>
+      </div>
+
       {/* Task Cards List */}
+      {filteredNotifications.length === 0 ? (
+        <div className="m3-card p-5 sm:p-6">
+          <M3Empty title={`ไม่พบรายการเบิกที่ตรงกับ “${trimmedQuery}”`} icon={<SolarMagnifier size={32} />}>
+            <button type="button" onClick={() => setSearchQuery("")} className="m3-btn m3-btn-sm m3-btn-outline">
+              ล้างคำค้นหา
+            </button>
+          </M3Empty>
+        </div>
+      ) : (
       <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2 lg:gap-5">
-        {notifications.map((t) => {
+        {filteredNotifications.map((t) => {
           const barcode = t.barcode && t.barcode.trim() !== "-" ? t.barcode.trim() : "";
           // วิธีเดิม: แสดงจากข้อมูลที่แนบมากับ task เอง — ถ้า sku/barcode ว่าง ให้ parse จาก
           // note ที่เก็บมาพร้อมใบ (JSON metadata ตอนสร้างใบ) แทนการไปดึงด้วยรหัสสินค้า
@@ -245,11 +319,11 @@ export default function TransferNotificationList({
               }`}
             >
               {/* Header: เลขเอกสาร + สร้างเมื่อ + Status Pill */}
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-2">
                 <div className="flex min-w-0 items-center gap-2.5">
                   <div className="min-w-0">
-                    <div className="truncate text-base font-bold tabular-nums text-m3-grey-800">
-                      {t.doc_no}
+                    <div className="text-base font-bold tabular-nums break-words text-m3-grey-800">
+                      <Highlight text={t.doc_no || ""} query={textHighlightQuery} />
                     </div>
                     <div className="text-xs text-m3-grey-500 mt-0.5">
                       สร้างเมื่อ: {formatThaiDateTime(t.created_at)}
@@ -276,13 +350,13 @@ export default function TransferNotificationList({
                 </span>
                 <div className="min-w-0 flex-1 space-y-1">
                   {/* Product Title */}
-                  <div className="line-clamp-3 text-[15px] font-bold leading-snug text-m3-grey-800">{t.product_name}</div>
+                  <div className="line-clamp-3 text-[15px] font-bold leading-snug text-m3-grey-800"><Highlight text={t.product_name || ""} query={textHighlightQuery} /></div>
 
                   {/* Barcode · SKU */}
                   <div className="flex flex-wrap items-baseline gap-x-1.5 text-xs text-m3-grey-500">
                     <span>บาร์โค้ด</span>
-                    <span className="truncate tabular-nums">{displayBarcode || displaySku}</span>
-                    {displaySku && displaySku !== (displayBarcode || displaySku) ? <span className="tabular-nums">· SKU {displaySku}</span> : null}
+                    <span className="truncate tabular-nums"><Highlight text={displayBarcode || displaySku} query={trimmedQuery} /></span>
+                    {displaySku && displaySku !== (displayBarcode || displaySku) ? <span className="tabular-nums">· SKU <Highlight text={displaySku} query={textHighlightQuery} /></span> : null}
                   </div>
 
                   {/* Current Location (แสดงเฉพาะในรายการที่ต้องไปเบิก ไม่แสดงในแท็บรออนุมัติ) */}
@@ -489,6 +563,7 @@ export default function TransferNotificationList({
           );
         })}
       </div>
+      )}
     </div>
   );
 }
