@@ -4,7 +4,6 @@ import { useCallback, useRef, useState } from "react";
 import { usePollingWhenVisible } from "@/hooks/use-visibility-polling";
 import type { DailyCountReport } from "@/types/count-round";
 import { countComparisonLabel } from "@/lib/count-comparison";
-import ReferenceUpload from "./ReferenceUpload";
 import { countReportColumns, downloadCounts, errorText, getCount } from "@/app/(dashboard)/stock-counts/_lib/count-client";
 import { SolarRefresh } from "@/components/icons";
 
@@ -12,14 +11,12 @@ type Props = { warehouse: string; warehouseName: string };
 
 export default function RoundWorkspace(props: Props) {
   const [date, setDate] = useState(() => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" }));
-  const [version, setVersion] = useState(0);
   return <section className="space-y-4 rounded-2xl bg-white p-4 shadow-m3-card sm:p-6">
-    <ReferenceUpload warehouse={props.warehouse} name={props.warehouseName} onImported={() => setVersion(v => v + 1)} />
     <h2 className="text-xl font-bold">ผลตรวจนับสต็อก</h2>
     <label className="grid w-fit gap-1 text-sm font-semibold">วันที่บันทึก
       <input type="date" value={date} onChange={e => setDate(e.target.value)} className="min-h-11 rounded-xl border border-m3-grey-300 px-3" />
     </label>
-    {date && <CountResults key={`${date}:${version}`} {...props} date={date} />}
+    {date && <CountResults key={date} {...props} date={date} />}
   </section>;
 }
 

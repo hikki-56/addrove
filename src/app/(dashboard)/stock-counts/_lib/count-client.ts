@@ -17,7 +17,14 @@ export async function sendCount<T>(body: Record<string, unknown>) {
   return read<T>(await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }));
 }
 
-function dateLabel(date: string) {
+export async function sendGuestCount<T>(body: Record<string, unknown>, token = "") {
+  return read<T>(await fetch("/api/count-entry", {
+    method: "POST", headers: { "Content-Type": "application/json", "X-Count-Session": token },
+    body: JSON.stringify(body),
+  }));
+}
+
+export function dateLabel(date: string) {
   return new Date(date).toLocaleString("th-TH", { timeZone: "Asia/Bangkok", dateStyle: "short", timeStyle: "medium" });
 }
 

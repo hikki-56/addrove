@@ -1,0 +1,77 @@
+.page {
+  min-height: 100svh;
+  display: grid;
+  place-items: center;
+  padding: 40px 24px;
+  color: #182e32;
+  background-color: #eff2ef;
+  background-image: radial-gradient(#cdd5d0 0.8px, transparent 0.8px);
+  background-size: 12px 12px;
+}
+
+.workspace {
+  width: min(100%, 840px);
+  display: grid;
+  grid-template-columns: minmax(220px, 0.8fr) minmax(0, 1.5fr);
+  overflow: hidden;
+  border: 1px solid #ccd4cf;
+  border-radius: 22px;
+  background: #fff;
+  box-shadow: 0 12px 40px #16302b12;
+}
+
+.cover {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 28px;
+  min-height: 340px;
+  padding: 32px;
+  background: #183c39;
+  color: #fff;
+}
+.brand, .operator, .nameField, .enter { display: flex; align-items: center; gap: 10px; }
+.brand { font-size: 16px; font-weight: 750; }
+.brand svg { color: #ffd27c; }
+.warehouseIcon { width: 94px; height: auto; }
+.title h1 { font-size: clamp(28px, 3.5vw, 38px); line-height: 1.35; font-weight: 750; }
+.title p { margin-top: 6px; color: #ffda97; font-weight: 600; }
+.body { min-width: 0; align-self: center; padding: clamp(24px, 4vw, 44px); }
+.join { display: grid; gap: 14px; }
+.join label { font-size: 24px; font-weight: 700; }
+.nameField { padding: 0 16px; border: 1px solid #b2bfbb; border-radius: 12px; color: #566d68; }
+.nameField:focus-within { outline: 2px solid #26796c; outline-offset: 2px; }
+.nameField input { width: 100%; min-width: 0; height: 56px; font-size: 16px; color: #142e2a; outline: none; }
+.enter { justify-content: space-between; padding: 0 18px; min-height: 52px; margin-top: 4px; border-radius: 12px; color: white; background: #174f45; font-weight: 700; cursor: pointer; }
+.enter:hover:enabled { background: #103d35; }
+.enter:disabled { color: #465953; background: #e1e8e4; cursor: default; }
+.operator { border-bottom: 1px solid #dce4df; padding-bottom: 16px; margin-bottom: 20px; font-size: 14px; color: #536962; }
+.operator strong { color: #193e37; overflow-wrap: anywhere; }
+
+@media (max-width: 640px) {
+  .page { display: block; padding: 0; background: white; }
+  .workspace { display: block; min-height: 100svh; border: 0; border-radius: 0; box-shadow: none; }
+  .cover {
+    display: grid; min-height: 0; grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center; gap: 5px 12px;
+    padding: calc(14px + env(safe-area-inset-top)) max(18px, env(safe-area-inset-right)) 16px max(18px, env(safe-area-inset-left));
+  }
+  .brand { grid-column: 1; gap: 6px; font-size: 13px; }
+  .brand svg { width: 16px; height: 16px; }
+  .title { grid-column: 1; grid-row: 2; display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .title h1 { font-size: 23px; }
+  .title p { margin: 0; font-size: 14px; }
+  .warehouseIcon { width: 44px; grid-column: 2; grid-row: 1 / 3; }
+  .body { width: min(100%, 480px); margin-inline: auto; padding: 22px 18px max(24px, env(safe-area-inset-bottom)); }
+  .join { gap: 12px; }
+  .join label { font-size: 20px; }
+  .nameField input { height: 50px; }
+  .enter { margin-top: 0; min-height: 48px; }
+  .operator { margin-bottom: 16px; padding-bottom: 12px; gap: 7px; }
+  .body section > label:has(input[type="number"]) {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  }
+  .body input[type="number"] { width: 6.5rem; height: 46px; text-align: center; }
+  .body input:global(#count-scan) { height: 54px; }
+}

@@ -78,7 +78,7 @@ export function TabAuthProvider({ children }: { children: React.ReactNode }) {
     setStatus("unauthenticated");
     if (typeof window !== "undefined") {
       const { pathname, search } = window.location;
-      if (pathname !== "/employee-login" && pathname !== "/login" && pathname !== "/admin-login") {
+      if (pathname !== "/employee-login" && pathname !== "/login" && pathname !== "/admin-login" && pathname !== "/count-entry") {
         // แนบ callbackUrl + warehouse_id ตามหน้าที่ผู้ใช้อยู่ตอนหมดอายุไปด้วย
         // ไม่งั้นหลังกรอก PIN ระบบจะย้อนกลับไปใช้โกดังเดิมที่เคยเก็บไว้ในเครื่อง
         const loginUrl = new URL("/employee-login", window.location.origin);
@@ -144,6 +144,7 @@ export function TabAuthProvider({ children }: { children: React.ReactNode }) {
 
     const originalFetch = window.fetch;
     window.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
+      if (window.location.pathname === "/count-entry") return originalFetch(input, init);
       try {
         const stored = sessionStorage.getItem(TAB_SESSION_KEY);
         if (stored) {

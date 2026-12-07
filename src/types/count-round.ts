@@ -32,3 +32,13 @@ export interface DailyCountReport {
   reference: CountReferenceFile | null;
   totals: (CountProduct & { expected: number | null; counted: number | null })[];
 }
+
+export interface LiveCountRow extends CountProduct {
+  counter_name: string;
+  warehouse_name: string;
+  warehouse_id: string;
+  reference_id: number | null;
+  expected: number | null;
+  counted: number;
+  counted_at: string;
+}

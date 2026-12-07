@@ -7,6 +7,7 @@ import { query } from "@/server/repositories/postgres/database";
 import { getStorageDriver } from "@/server/repositories/storage-driver";
 import { withMaintenanceGuard } from "@/server/storage-transaction";
 import { countSubmission, findCountProduct, findCountLocation, countReport, submitCount } from "@/server/services/count-round.service";
+import { countInvite } from "@/server/services/count-guest.service";
 import { CountProblem } from "@/server/services/count-problem";
 import { warehouseReference, importCountReference, productComparison, dailyComparison, referenceImport } from "@/server/services/count-reference.service";
 import { withDatabaseTransaction } from "@/server/repositories/postgres/database";
@@ -38,14 +39,32 @@ export function GET(req: NextRequest) {
     const params = req.nextUrl.searchParams;
     const warehouse = params.get("warehouse");
     const permission = reviewer ? PERMISSIONS.STOCK_COUNT_VIEW : PERMISSIONS.STOCK_COUNT;
+    const canManageCounts = reviewer;
+    if (params.has("live")) {
+      if (!canManageCounts) throw new ForbiddenError();
+      const rows = await query<{ warehouse_id: string }>(`with day as (select (now() at time zone 'Asia/Bangkok')::date d)
+        select w.warehouse_id, w.warehouse_name, day.d::text date, counts.n > 0 has_counts,
+          concat_ws('/',day.d,counts.n,refs.row_no) revision
+        from warehouses w cross join day
+        cross join lateral (select count(*) n from stock_count_rounds r join stock_count_entries e using(round_id)
+          where r.warehouse_id=w.warehouse_id and e.counted_at >= (day.d::timestamp at time zone 'Asia/Bangkok')
+          and e.counted_at < ((day.d+1)::timestamp at time zone 'Asia/Bangkok')) counts
+        left join lateral (select max(row_no) row_no from storage_rows join storage_tabs using(tab_id)
+          where name='StockCountReferences/' || w.warehouse_id) refs on true where w.active`);
+      return rows.filter(w => isAuthorized(actor, permission, w.warehouse_id));
+    }
     if (!warehouse) {
       const rows = await query<{ warehouse_id: string; warehouse_name: string }>("select warehouse_id, warehouse_name from warehouses where active order by warehouse_code");
-      return { warehouses: rows.filter(row => isAuthorized(actor, permission, row.warehouse_id)), userId: actor.id, reviewer };
+      return { warehouses: rows.filter(row => isAuthorized(actor, permission, row.warehouse_id)), userId: actor.id, reviewer, canManageCounts };
     }
     authorize(actor, permission, warehouse);
-    if (params.has("reference") && reviewer) return warehouseReference(warehouse);
+    if (params.has("invite")) {
+      if (!canManageCounts) throw new ForbiddenError();
+      return { path: `/count-entry?warehouse=${warehouse}&invite=${countInvite(warehouse)}` };
+    }
+    if (params.has("reference") && canManageCounts) return warehouseReference(warehouse);
     if (params.has("date")) {
-      if (!reviewer) throw new ForbiddenError();
+      if (!canManageCounts) throw new ForbiddenError();
       const date = z.iso.date().parse(params.get("date"));
       const entries = await countReport(warehouse, date);
       return params.has("comparison") ? dailyComparison(warehouse, date, entries) : entries;
