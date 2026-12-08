@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { countComparisonLabel } from "@/lib/count-comparison";
+import { countComparisonKind, countComparisonLabel } from "@/lib/count-comparison";
 import { getWarehouseName } from "@/lib/warehouse-utils";
+import { M3Empty, M3ErrorBanner, M3ErrorState, M3Skeleton } from "@/components/ui/m3";
 import type { DailyCountReport, LiveCountRow } from "@/types/count-round";
 import { dateLabel, errorText, getCount } from "@/app/(dashboard)/stock-counts/_lib/count-client";
 import ReferenceUpload from "./ReferenceUpload";
@@ -57,35 +58,42 @@ export default function AdminCountPanel({ warehouses, onImported, version }: {
 
   return <>
     <section className="space-y-3">
-      <h2 className="text-xl font-bold">ไฟล์ Express แยกตามโกดัง</h2>
-      <p className="text-sm text-m3-grey-600">ลากไฟล์ .xlsx หรือ .csv มาวางในช่องของโกดัง หรือกดนำเข้าไฟล์เทียบยอด ระบบเทียบยอดรวมรายวันของโกดังนั้น</p>
+      <div>
+        <h2 className="text-xl font-bold text-m3-grey-800">ไฟล์ Express แยกตามโกดัง</h2>
+        <p className="mt-0.5 text-sm text-m3-grey-600">ลากไฟล์ .xlsx หรือ .csv มาวางในช่องของโกดัง หรือกดนำเข้าไฟล์เทียบยอด ระบบเทียบยอดรวมรายวันของโกดังนั้น</p>
+      </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {slots.map(id => {
           const warehouse = warehouses.find(w => w.warehouse_id === id);
           return warehouse ? <ReferenceUpload key={id} warehouse={id} name={warehouse.warehouse_name} onImported={onImported} />
-            : <div key={id} className="m3-card p-4"><strong>{getWarehouseName(id)}</strong><p>โกดังนี้ยังไม่เปิดใช้งาน</p></div>;
+            : <div key={id} className="m3-card p-4"><strong>{getWarehouseName(id)}</strong><p className="text-sm text-m3-grey-600">โกดังนี้ยังไม่เปิดใช้งาน</p></div>;
         })}
       </div>
     </section>
-    <section className="m3-card space-y-3 p-4" aria-label="ผลเทียบยอดล่าสุด">
-      <h2 className="text-xl font-bold">ผลเทียบยอดล่าสุด · วันนี้</h2>
-      {error && <p role="alert">โหลดผลล่าสุดไม่สำเร็จ · {error}</p>}
-      {!rows && !error && <p>กำลังโหลดผลตรวจนับ…</p>}
-      {rows?.length === 0 && <p>รอพนักงานบันทึกรายการตรวจนับ</p>}
-      {!!rows?.length && <div className="max-h-96 overflow-auto">
-        <table className="w-full text-left text-sm">
-          <thead className="sticky top-0 bg-white"><tr>{["โกดัง", "สินค้า", "ยอด Express", "ยอดนับรวม", "ผลเทียบยอด", "นับล่าสุด"].map(label =>
-            <th key={label} scope="col" className="p-2">{label}</th>)}</tr></thead>
+    <section className="m3-card space-y-3 p-4 sm:p-6" aria-label="ผลเทียบยอดล่าสุด">
+      <h2 className="text-xl font-bold text-m3-grey-800">ผลเทียบยอดล่าสุด · วันนี้</h2>
+      {error && !rows && <M3ErrorState title={`โหลดผลล่าสุดไม่สำเร็จ · ${error}`} />}
+      {error && rows && <M3ErrorBanner message={`โหลดผลล่าสุดไม่สำเร็จ · ${error}`} />}
+      {!rows && !error && <M3Skeleton rows={4} label="กำลังโหลดผลตรวจนับ…" />}
+      {rows?.length === 0 && <M3Empty title="รอพนักงานบันทึกรายการตรวจนับ" />}
+      {!!rows?.length && <div className="max-h-[28rem] overflow-auto">
+        <table className="m3-table text-sm">
+          <thead className="sticky top-0 z-10"><tr>{["โกดัง", "สินค้า", "ยอด Express", "ยอดนับรวม", "ผลเทียบยอด", "นับล่าสุด"].map(label =>
+            <th key={label} scope="col">{label}</th>)}</tr></thead>
           <tbody>{rows.map(row => {
             const match = row.expected === row.counted;
             const status = row.reference_id === null ? "ยังไม่มีไฟล์เทียบยอด"
               : row.expected === null ? `ไม่พบในไฟล์ · เกิน ${row.counted} ${row.base_unit}`
               : match ? "ตรงกัน" : `${countComparisonLabel(row.expected, row.counted)} ${row.base_unit}`;
-            return <tr key={row.warehouse_id + row.product_id} className="border-t border-m3-grey-200">
-              <td className="p-2">{row.warehouse_name}</td><td className="p-2">{row.sku} · {row.product_name}</td>
-              <td className="p-2">{row.expected ?? "—"}</td><td className="p-2">{row.counted} {row.base_unit}</td>
-              <td className={`p-2 font-semibold ${row.reference_id === null ? "" : match ? "text-green-800" : "text-red-800"}`}>{status}</td>
-              <td className="p-2">{row.counter_name} · {dateLabel(row.counted_at)}</td>
+            const tone = row.reference_id === null ? "m3-label-default" : match ? "m3-label-success"
+              : countComparisonKind(row.expected, row.counted) === "short" ? "m3-label-error" : "m3-label-warning";
+            return <tr key={row.warehouse_id + row.product_id}>
+              <td>{row.warehouse_name}</td>
+              <td className="!whitespace-normal"><span className="font-semibold tabular-nums">{row.sku}</span> · {row.product_name}</td>
+              <td className="tabular-nums">{row.expected ?? "—"}</td>
+              <td className="font-bold tabular-nums">{row.counted} {row.base_unit}</td>
+              <td><span className={`m3-label tabular-nums ${tone}`}>{status}</span></td>
+              <td className="text-m3-grey-600">{row.counter_name} · {dateLabel(row.counted_at)}</td>
             </tr>;
           })}</tbody>
         </table>

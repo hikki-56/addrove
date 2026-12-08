@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { SolarClipboardList, SolarInboxIn } from "@/components/icons";
+import { M3ErrorBanner } from "@/components/ui/m3";
 import { errorText, getCount, sendCount } from "@/app/(dashboard)/stock-counts/_lib/count-client";
 import { readReferenceFile } from "@/app/(dashboard)/stock-counts/_lib/reference-file";
 import type { CountReferenceFile } from "@/types/count-round";
@@ -49,7 +51,7 @@ export default function ReferenceUpload({ warehouse, name, onImported }: {
       onImported();
     } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
   }
-  return <section aria-label={name} className="m3-card space-y-2 border border-dashed border-m3-grey-300 p-4"
+  return <section aria-label={name} className="m3-card space-y-3 border border-dashed border-m3-grey-300 p-4"
     onDragOver={event => event.preventDefault()}
     onDrop={event => {
       event.preventDefault();
@@ -57,27 +59,38 @@ export default function ReferenceUpload({ warehouse, name, onImported }: {
       if (event.dataTransfer.files.length !== 1) { setError("กรุณาวางครั้งละหนึ่งไฟล์ต่อโกดัง"); return; }
       void upload(event.dataTransfer.files[0]);
     }}>
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="font-bold">{name}</h3>
-      <button type="button" className="m3-btn m3-btn-outline min-h-11" disabled={busy} onClick={() => input.current?.click()}>
-        {busy ? "กำลังนำเข้า…" : "นำเข้าไฟล์เทียบยอด"}
+    <div className="flex items-center gap-3">
+      <span className={`flex size-11 shrink-0 items-center justify-center rounded-xl ${file ? "bg-[rgba(0,167,111,0.12)] text-m3-primary" : "bg-m3-grey-200 text-m3-grey-500"}`}>
+        <SolarClipboardList size={22} />
+      </span>
+      <div className="min-w-0 flex-1">
+        <h3 className="text-xs font-semibold text-m3-grey-500">ไฟล์เทียบยอด · {name}</h3>
+        {file && <p className="flex flex-wrap items-baseline gap-x-2">
+          <span className="break-all text-sm font-bold text-m3-grey-800">{file.file_name}</span>
+          <span className="text-xs tabular-nums text-m3-grey-600">{file.row_count.toLocaleString()} รายการ</span>
+        </p>}
+        {file === null && <p className="text-sm font-bold text-m3-grey-800">ยังไม่มีไฟล์เทียบยอดสำหรับโกดังนี้</p>}
+        {file === undefined && <p className="text-sm text-m3-grey-500">กำลังโหลด…</p>}
+      </div>
+    </div>
+    {!!file?.unmatched_count && <p><span className="m3-label m3-label-warning tabular-nums">{file.unmatched_count.toLocaleString()} รายการไม่พบในระบบ</span> <span className="text-xs text-m3-grey-500">จะจับคู่เมื่อสแกน</span></p>}
+    <div className="flex flex-wrap gap-2">
+      <button type="button" className="m3-btn m3-btn-outline h-10 gap-1.5 px-3.5" disabled={busy} onClick={() => input.current?.click()}>
+        <SolarInboxIn size={18} /><span>{busy ? "กำลังนำเข้า…" : "นำเข้าไฟล์เทียบยอด"}</span>
       </button>
       <input ref={input} type="file" className="hidden" accept=".xlsx,.csv" aria-label="ไฟล์เทียบยอด" onChange={e => {
         const selected = e.target.files?.[0];
         e.target.value = "";
         if (selected) void upload(selected);
       }} />
+      <button type="button" className="m3-btn m3-btn-outline h-10 px-3.5" disabled={qrBusy}
+        onClick={() => qr ? setQr(undefined) : void showQr()}>{qr ? "ซ่อน QR" : "แสดง QR เข้าตรวจนับ"}</button>
     </div>
-    {file && <p className="break-all text-sm">กำลังใช้ {file.file_name} · {file.row_count.toLocaleString()} รายการ</p>}
-    {!!file?.unmatched_count && <p className="text-amber-800">{file.unmatched_count.toLocaleString()} รายการไม่พบในระบบ จะจับคู่เมื่อสแกน</p>}
-    {file === null && <p className="text-sm">ยังไม่มีไฟล์เทียบยอดสำหรับโกดังนี้</p>}
-    <button type="button" className="m3-btn m3-btn-outline min-h-11" disabled={qrBusy}
-      onClick={() => qr ? setQr(undefined) : void showQr()}>{qr ? "ซ่อน QR" : "แสดง QR เข้าตรวจนับ"}</button>
-    {qr && <div className="grid justify-items-start gap-2">
+    {qr && <div className="grid justify-items-start gap-2 text-sm">
       <img src={qr.image} width={200} height={200} alt={`QR เข้าตรวจนับ ${name}`} />
       <a className="underline" href={qr.image} download={`ตรวจนับ-${name}.png`}>ดาวน์โหลด QR</a>
       <a className="underline" href={qr.url} target="_blank" rel="noreferrer">เปิดหน้าผู้ตรวจนับ</a>
     </div>}
-    {(error || loadError) && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error || loadError}</p>}
+    {(error || loadError) && <M3ErrorBanner message={error || loadError} />}
   </section>;
 }

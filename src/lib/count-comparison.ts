@@ -21,3 +21,14 @@ export function countComparisonLabel(expected: number | null, counted: number | 
   if (difference === 0) return "ตรงกับไฟล์";
   return difference < 0 ? `ขาด ${Math.abs(difference)}` : `เกิน ${difference}`;
 }
+
+export type CountComparisonKind = "match" | "short" | "over" | "none" | "nofile";
+
+/** ชนิดผลเทียบยอด (ใช้กำหนดสี/ตัวกรองบนจอ) — สูตรเดียวกับ countComparisonLabel แต่คืนค่าเป็นคีย์ ไม่ใช่ข้อความ */
+export function countComparisonKind(expected: number | null, counted: number | null): CountComparisonKind {
+  if (counted === null) return "none";
+  if (expected === null) return "nofile";
+  const difference = Math.round((counted - expected) * 1000) / 1000;
+  if (difference === 0) return "match";
+  return difference < 0 ? "short" : "over";
+}

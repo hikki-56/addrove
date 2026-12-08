@@ -5,13 +5,17 @@ import { v4 as uuid } from "uuid";
 import { feedbackError, feedbackSuccess } from "@/client/feedback";
 import BarcodeScanInput from "@/components/scanner/BarcodeScanInput";
 import CameraBarcodeScannerModal from "@/components/ui/CameraBarcodeScannerModal";
+import { M3Banner, M3ErrorBanner } from "@/components/ui/m3";
 import Link from "next/link";
 import type { ScannedCountProduct } from "@/types/count-round";
 import { errorText, getCount, sendCount } from "@/app/(dashboard)/stock-counts/_lib/count-client";
 import { formatSavedNotice } from "@/app/(dashboard)/stock-counts/_lib/count-ui";
 import { getCountPositions } from "@/lib/stock-count-positions";
-import LiveCountComparison, { matchStyle, mismatchStyle } from "./LiveCountComparison";
+import LiveCountComparison from "./LiveCountComparison";
+import PositionPicker from "./PositionPicker";
 import { countComparisonLabel } from "@/lib/count-comparison";
+
+const STEPS = ["สินค้า", "ตำแหน่ง", "จำนวน"];
 
 export default function CountScanner({ warehouse }: { warehouse: string }) {
   const [product, setProduct] = useState<ScannedCountProduct>();
@@ -22,6 +26,7 @@ export default function CountScanner({ warehouse }: { warehouse: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [noticeTotals, setNoticeTotals] = useState("");
   const [mismatch, setMismatch] = useState(false);
   const processing = useRef(false);
   const pending = useRef<{ signature: string; request: string } | null>(null);
@@ -57,7 +62,7 @@ export default function CountScanner({ warehouse }: { warehouse: string }) {
   async function scan(raw: string, sound = false) {
     if (processing.current || step === 3) return;
     processing.current = true;
-    setCamera(false); setBusy(true); setError(""); setNotice("");
+    setCamera(false); setBusy(true); setError(""); setNotice(""); setNoticeTotals("");
     try {
       if (!product) {
         setProduct(await getCount<ScannedCountProduct>({ warehouse, product: raw }));
@@ -91,9 +96,10 @@ export default function CountScanner({ warehouse }: { warehouse: string }) {
       const signature = JSON.stringify(body);
       if (pending.current?.signature !== signature) pending.current = { signature, request: uuid() };
       const { totals } = await sendCount<{ totals?: { expected: number | null; counted: number | null } }>({ ...body, request: pending.current.request });
-      const result = totals ? ` · รวมทั้งโกดัง ${totals.counted} ${product.base_unit} · ในไฟล์ ${totals.expected ?? "—"} · ${countComparisonLabel(totals.expected, totals.counted)}` : "";
+      const result = totals ? `รวมทั้งโกดัง ${totals.counted} ${product.base_unit} · ในไฟล์ ${totals.expected ?? "—"} · ${countComparisonLabel(totals.expected, totals.counted)}` : "";
       setMismatch(Boolean(totals && totals.expected !== totals.counted));
-      setNotice(formatSavedNotice({ ...product, shelf_code: shelf, quantity }) + result);
+      setNotice(formatSavedNotice({ ...product, shelf_code: shelf, quantity }));
+      setNoticeTotals(result);
       resetAll();
     } catch (e) {
       setError(errorText(e));
@@ -102,27 +108,28 @@ export default function CountScanner({ warehouse }: { warehouse: string }) {
 
   const barcode = product?.barcode?.trim();
   const unit = product?.base_unit ?? "";
-  return <section className="overflow-hidden rounded-2xl bg-white shadow-m3-card">
-    <div className="space-y-4 p-4 sm:p-6">
-      <header>
-        <div aria-hidden="true" className="mb-4 grid grid-cols-3 gap-1.5">
-          {[1, 2, 3].map(n => <span key={n} className={`h-1 rounded ${n <= step ? "bg-m3-primary" : "bg-m3-grey-200"}`} />)}
+  const searching = busy && step < 3;
+  return <div className="m3-card flex flex-col gap-5 p-4 sm:p-6 lg:grid lg:grid-cols-[minmax(0,7fr)_minmax(0,5fr)] lg:items-start lg:gap-5 lg:bg-transparent lg:p-0 lg:shadow-none">
+    <div className="contents lg:flex lg:flex-col lg:gap-5 lg:rounded-2xl lg:bg-white lg:p-6 lg:shadow-m3-card">
+      <header className="space-y-4">
+        <div aria-label={`ขั้นที่ ${step} จาก 3`} className="grid grid-cols-3 gap-2">
+          {STEPS.map((name, i) => <div key={name} className="min-w-0 space-y-1.5">
+            <span aria-hidden="true" className={`block h-1 rounded-full ${i + 1 <= step ? "bg-m3-primary" : "bg-m3-grey-200"}`} />
+            <span aria-hidden="true" className={`block text-xs font-semibold ${i + 1 === step ? "text-m3-grey-800" : "text-m3-grey-500"}`}>{i + 1} · {name}</span>
+          </div>)}
         </div>
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="text-xl font-bold text-m3-grey-800">
-            {step === 1 ? <label htmlFor="count-scan">สแกนสินค้า</label>
-              : positions ? <label htmlFor="count-position">เลือกตำแหน่งที่ตรวจนับ</label>
-              : step === 2 ? <label htmlFor="count-scan">สแกนตำแหน่ง</label>
-              : "กรอกจำนวนที่นับได้"}
-          </h2>
-          <span aria-label={`ขั้นที่ ${step} จาก 3`} className="shrink-0 text-sm font-semibold tabular-nums text-m3-grey-600">{step} / 3</span>
-        </div>
+        <h2 className="text-xl font-bold text-m3-grey-800">
+          {step === 1 ? <label htmlFor="count-scan">สแกนสินค้า</label>
+            : positions ? <label htmlFor="count-position">เลือกตำแหน่งที่ตรวจนับ</label>
+            : step === 2 ? <label htmlFor="count-scan">สแกนตำแหน่ง</label>
+            : "กรอกจำนวนที่นับได้"}
+        </h2>
       </header>
 
       {notice && step === 1 && (
-        <p role="status" className={mismatch ? mismatchStyle : matchStyle}>
-          <span className="min-w-0 break-words">{notice}</span>
-        </p>
+        <M3Banner role="status" tone={mismatch ? "error" : "success"} title={notice}>
+          {noticeTotals ? <span className="tabular-nums break-words">{noticeTotals}</span> : null}
+        </M3Banner>
       )}
 
       {product && (
@@ -140,61 +147,76 @@ export default function CountScanner({ warehouse }: { warehouse: string }) {
                 <svg aria-hidden="true" className="size-4 shrink-0 text-m3-primary" viewBox="0 0 24 24" fill="currentColor">
                   <path d="M12 2a7 7 0 0 0-7 7c0 5.25 7 13 7 13s7-7.75 7-13a7 7 0 0 0-7-7Zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5Z" />
                 </svg>
-                ตำแหน่ง {shelf}
+                ตำแหน่ง <span className="tabular-nums">{shelf}</span>
               </p>
             )}
           </div>
         </div>
       )}
 
-      {product && <LiveCountComparison key={product.product_id} warehouse={warehouse} product={product} quantity={qty} />}
-      {positions && (
-        <select id="count-position" value="" disabled={busy} onChange={e => void scan(e.target.value)}
-          className="min-h-12 w-full rounded-xl border border-m3-grey-300 bg-white px-3 text-base">
-          <option value="" disabled>เลือกห้องและชั้น</option>
-          {positions.map(position => <option key={position} value={position}>{position}</option>)}
-        </select>
-      )}
+      {positions && <PositionPicker positions={positions} disabled={busy} onPick={position => void scan(position)} />}
       {step < 3 && !positions && (
-        <>
-          <BarcodeScanInput
-            inputRef={scanInput}
-            id="count-scan"
-            value={code}
-            onChange={setCode}
-            isProcessing={busy}
-            placeholder={step === 2 ? "พิมพ์หรือสแกนรหัสตำแหน่ง" : "พิมพ์หรือสแกนรหัสสินค้า"}
-            onScanSubmit={scan}
-            onOpenScannerModal={() => setCamera(true)}
-            isScannerOpen={camera}
-          />
-          <button type="button" className="m3-btn m3-btn-outline min-h-12 w-full sm:min-h-12" disabled={busy || !code.trim()} onClick={() => scan(code)}>
-            ใช้รหัสนี้
-          </button>
-        </>
+        <BarcodeScanInput
+          inputRef={scanInput}
+          id="count-scan"
+          value={code}
+          onChange={setCode}
+          isProcessing={busy}
+          placeholder={step === 2 ? "พิมพ์หรือสแกนรหัสตำแหน่ง" : "พิมพ์หรือสแกนรหัสสินค้า"}
+          onScanSubmit={scan}
+          onOpenScannerModal={() => setCamera(true)}
+          isScannerOpen={camera}
+        />
+      )}
+      {searching && !positions && (
+        <p role="status" className="flex items-center gap-2 text-sm font-semibold text-m3-grey-600">
+          <span aria-hidden="true" className="inline-block size-4 animate-spin rounded-full border-2 border-m3-primary border-r-transparent" />
+          {step === 2 ? "กำลังค้นหาตำแหน่ง…" : "กำลังค้นหาสินค้า…"}
+        </p>
       )}
 
       {step === 3 && product && (
-        <div className="space-y-3">
-          <label className="grid gap-1.5 text-sm font-semibold text-m3-grey-800">จำนวนที่นับได้ ({unit})
+        <label className="grid gap-1.5 text-sm font-semibold text-m3-grey-800">จำนวนที่นับได้ ({unit})
+          <span className="relative block">
             <input type="number" inputMode="decimal" min="0" max="99999999999.999" step="0.001"
-              className="h-14 w-full rounded-lg border border-[rgba(145,158,171,.32)] bg-white px-3 text-2xl font-semibold tabular-nums text-m3-grey-800 outline-none focus:border-m3-grey-800 focus:ring-1 focus:ring-m3-grey-800"
+              className="h-14 w-full rounded-lg border border-[rgba(145,158,171,0.32)] bg-white px-3 pr-16 text-2xl font-semibold tabular-nums text-m3-grey-800 outline-none [appearance:textfield] focus:border-m3-grey-800 focus:ring-1 focus:ring-m3-grey-800 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
               value={qty} disabled={busy}
               onFocus={e => e.currentTarget.select()} onChange={e => setQty(e.target.value)}
               onKeyDown={e => { if (e.key === "Enter") { e.preventDefault(); void save(); } }} />
-          </label>
-          <button type="button" className="m3-btn m3-btn-primary min-h-[52px] w-full sm:min-h-12" disabled={busy || !qty.trim()} onClick={() => void save()}>
-            ยืนยัน
-          </button>
-        </div>
+            <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 right-4 flex items-center text-sm font-semibold text-m3-grey-500">{unit}</span>
+          </span>
+        </label>
       )}
 
       <CameraBarcodeScannerModal isOpen={camera} onClose={() => setCamera(false)} onScan={scan} feedbackHandledByCaller />
-      {error && <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-700">{error}</p>}
+      {error && <M3ErrorBanner message={error} />}
 
-      {step === 1
-        ? <Link className="m3-btn m3-btn-outline min-h-12 w-full sm:min-h-12" href="/dashboard">กลับหน้าหลัก</Link>
-        : <button type="button" className="m3-btn m3-btn-outline min-h-12 w-full sm:min-h-12" disabled={busy} onClick={goBack}>ย้อนกลับ</button>}
+      <div className="order-last sticky bottom-0 z-10 -mx-4 -mb-4 border-t border-[rgba(145,158,171,0.2)] bg-white/95 px-4 pb-4 pt-3 sm:-mx-6 sm:-mb-6 sm:px-6 sm:pb-6 lg:static lg:order-none lg:m-0 lg:border-0 lg:bg-transparent lg:p-0 lg:pt-1">
+        <div className="flex gap-2.5">
+          {step === 1
+            ? <Link className="m3-btn m3-btn-outline h-12 shrink-0 px-5" href="/dashboard">กลับหน้าหลัก</Link>
+            : <button type="button" className={`m3-btn m3-btn-outline h-12 ${positions ? "w-full" : "shrink-0 px-5"}`} disabled={busy} onClick={goBack}>ย้อนกลับ</button>}
+          {step < 3 && !positions && (
+            <button type="button" className="m3-btn m3-btn-outline h-12 flex-1 disabled:opacity-48" disabled={busy || !code.trim()} onClick={() => scan(code)}>
+              ใช้รหัสนี้
+            </button>
+          )}
+          {step === 3 && product && (
+            <button type="button" className="m3-btn m3-btn-primary h-[52px] flex-1 text-base shadow-[0_8px_16px_rgba(0,167,111,0.24)] disabled:opacity-48 disabled:shadow-none" disabled={busy || !qty.trim()} onClick={() => void save()}>
+              ยืนยัน
+            </button>
+          )}
+        </div>
+      </div>
     </div>
-  </section>;
+
+    {product
+      ? <aside className="border-t border-dashed border-[rgba(145,158,171,0.32)] pt-4 lg:rounded-2xl lg:border-0 lg:bg-white lg:p-6 lg:shadow-m3-card">
+        <LiveCountComparison key={product.product_id} warehouse={warehouse} product={product} quantity={qty} expandShelves={step === 3} />
+      </aside>
+      : <aside className="hidden space-y-3 lg:block lg:rounded-2xl lg:bg-white lg:p-6 lg:shadow-m3-card">
+        <h3 className="text-sm font-bold text-m3-grey-800">ยอดรวมสินค้าทุกชั้นในโกดัง</h3>
+        <p className="rounded-xl border border-dashed border-[rgba(145,158,171,0.32)] px-6 py-12 text-center text-sm font-semibold text-m3-grey-600">สแกนสินค้าเพื่อดูยอดเทียบไฟล์</p>
+      </aside>}
+  </div>;
 }
