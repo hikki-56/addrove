@@ -4,7 +4,8 @@ import { getAuthSession } from "@/server/auth-session";
 import { createActorFromSession, authorize, isAuthorized, PERMISSIONS, SecurityError } from "@/server/security";
 import { getRepository } from "@/server/repositories";
 import { successResponse, unauthorizedResponse, forbiddenResponse, hasWarehouseAccess } from "@/server/api-response";
-import { getOfficeSetup, getOfficeProducts, getOfficeHistory, transferToOffice, OfficeTransferSchema } from "@/server/services/office.service";
+import { getOfficeSetup, getOfficeProducts, getOfficeHistory, getOfficeShelfDestinations, transferToOffice, OfficeTransferSchema } from "@/server/services/office.service";
+import { CreateLocationSchema } from "@/types/api";
 import { mapStockErrorToResponse } from "@/server/services/stock/stock-error-mapper";
 import { StockNotFoundError, StockValidationError } from "@/server/services/stock/stock-errors";
 import { moveStock } from "@/server/services/stock/move-stock";
@@ -27,10 +28,13 @@ export async function GET(req: NextRequest) {
       authorize(actor, PERMISSIONS.OFFICE_VIEW);
       if (!setup.office) throw new StockNotFoundError("ยังไม่มีออฟฟิศที่เปิดใช้งาน");
       const officeId = setup.office.warehouse_id;
+      const canMove = isAuthorized(actor, PERMISSIONS.STOCK_MOVE, officeId);
+      const [products, shelves] = await Promise.all([
+        getOfficeProducts(repo, officeId), canMove ? getOfficeShelfDestinations(officeId) : [],
+      ]);
       return successResponse({
-        products: await getOfficeProducts(repo, officeId),
-        locations: setup.locations.map(({ location_id, location_code }) => ({ location_id, location_code })),
-        canMove: isAuthorized(actor, PERMISSIONS.STOCK_MOVE, officeId),
+        products, canMove,
+        locations: shelves.map(shelf => ({ ...shelf, location_id: shelf.location_id ?? shelf.planned_location_id })),
       });
     }
     if (view === "setup") return successResponse({ ...setup, warehouses: setup.warehouses.filter((w) => canAccess(w.warehouse_id)) });
@@ -90,20 +94,24 @@ export const PATCH = withStorageRequest(async (req: NextRequest) => {
     if (!actor) return unauthorizedResponse();
     authorize(actor, PERMISSIONS.OFFICE_VIEW);
     const repo = getRepository();
-    const { office, locations } = await getOfficeSetup(repo);
+    const { office } = await getOfficeSetup(repo);
     if (!office) throw new StockNotFoundError("ยังไม่มีออฟฟิศที่เปิดใช้งาน");
     authorize(actor, PERMISSIONS.STOCK_MOVE, office.warehouse_id);
     const input = LocationChangeSchema.parse(await req.json().catch(() => null));
-    if (!locations.some(location => location.location_id === input.to_location_id)) {
-      throw new StockValidationError("กรุณาเลือกตำแหน่งปลายทางที่เปิดใช้งานในออฟฟิศ");
-    }
+    const shelves = await getOfficeShelfDestinations(office.warehouse_id);
+    const shelf = shelves.find(row => row.planned_location_id === input.to_location_id || row.location_id === input.to_location_id);
+    if (!shelf) throw new StockValidationError("กรุณาเลือกตำแหน่งปลายทางจากผังออฟฟิศ K6");
     const [product, source] = await Promise.all([
       repo.products.findById(input.product_id), repo.locations.findById(input.from_location_id),
     ]);
     if (!product?.active || !hasOfficeBarcode(product.barcode)) throw new StockValidationError("ไม่พบสินค้าออฟฟิศที่สแกน");
     if (!source?.active || source.warehouse_id !== office.warehouse_id) throw new StockValidationError("ไม่พบตำแหน่งต้นทางในออฟฟิศ");
+    // Create only the chosen shelf, inside the same transaction as the stock move.
+    const destinationId = shelf.location_id ?? (await repo.locations.create(CreateLocationSchema.parse({
+      warehouse_id: office.warehouse_id, location_code: shelf.location_code, location_name: shelf.location_code,
+    }))).location_id;
     const doc = await moveStock({ repo }, {
-      ...input, warehouse_id: office.warehouse_id, product_id: product.product_id,
+      ...input, to_location_id: destinationId, warehouse_id: office.warehouse_id, product_id: product.product_id,
       from_location_id: source.location_id, user_id: actor.id, role: actor.role,
       reference_no: "OFFICE-LOCATION", note: "", idempotency_key: `office-location-${input.idempotency_key}`,
     });

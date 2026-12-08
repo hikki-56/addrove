@@ -9,6 +9,8 @@ import { formatStockLockKey } from "@/server/locking";
 import { StockNotFoundError, StockValidationError, InsufficientStockError } from "@/server/services/stock/stock-errors";
 import { withStorageTransaction } from "@/server/storage-transaction";
 import { todayBangkokIsoDate } from "@/lib/express-status-utils";
+import { query } from "@/server/repositories/postgres/database";
+import { getStorageDriver } from "@/server/repositories/storage-driver";
 
 export const OfficeTransferSchema = z.object({
   from_warehouse_id: z.string().trim().min(1),
@@ -38,6 +40,22 @@ export async function getOfficeSetup(repo: IStockRepository) {
   const locations = office ? (await repo.locations.findAll(office.warehouse_id))
     .filter((l) => l.active && l.location_code.trim()) : [];
   return { warehouses: warehouses.filter((w) => w.active && !isOfficeWarehouse(w)), office, locations };
+}
+
+export async function getOfficeShelfDestinations(officeId: string) {
+  if (getStorageDriver() !== "postgres") return [];
+  return query<{ planned_location_id: string; location_id: string | null; location_code: string }>(`
+    SELECT p.planned_location_id, l.location_id, p.location_code
+    FROM planned_locations p
+    LEFT JOIN LATERAL (
+      SELECT location_id, active FROM locations
+      WHERE warehouse_id = p.warehouse_id AND lower(location_code) = lower(p.location_code)
+      ORDER BY (location_code = p.location_code) DESC, source_row LIMIT 1
+    ) l ON true
+    WHERE p.warehouse_id = $1 AND p.warehouse_prefix = 'K6'
+      AND (l.location_id IS NULL OR l.active)
+    ORDER BY p.block_number, p.rack_side, p.shelf_level
+  `, [officeId]);
 }
 
 export async function getOfficeProducts(repo: IStockRepository, warehouseId: string, groupProducts = false): Promise<OfficeProduct[]> {

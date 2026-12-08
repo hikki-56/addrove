@@ -19,7 +19,7 @@ export interface OfficeSetup {
 
 export interface OfficeInventory {
   products: OfficeProduct[];
-  locations: Pick<Location, "location_id" | "location_code">[];
+  locations: (Pick<Location, "location_id" | "location_code"> & { planned_location_id: string })[];
   canMove: boolean;
 }
 

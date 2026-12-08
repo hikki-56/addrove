@@ -26,7 +26,7 @@ export default function OfficeLocationDialog({ inventory, onClose, onSaved }: {
   const sources = inventory.products.filter(item => item.barcode === barcode);
   const source = sources.find(item => JSON.stringify([item.product_id, item.location_id]) === sourceKey);
   const destinations = inventory.locations.filter(location => location.location_id !== source?.location_id);
-  const destination = destinations.find(location => location.location_id === destinationId);
+  const destination = destinations.find(location => location.planned_location_id === destinationId);
 
   function scan(raw: string) {
     const code = raw.trim();
@@ -45,7 +45,7 @@ export default function OfficeLocationDialog({ inventory, onClose, onSaved }: {
     if (pending.current || !source || !destination) return;
     const quantity = Number(qty);
     if (!(quantity > 0 && quantity <= source.quantity)) return;
-    const payload = { product_id: source.product_id, from_location_id: source.location_id, to_location_id: destination.location_id, qty: quantity };
+    const payload = { product_id: source.product_id, from_location_id: source.location_id, to_location_id: destination.planned_location_id, qty: quantity };
     const signature = JSON.stringify(payload);
     if (attempt.current?.payload !== signature) {
       attempt.current = { payload: signature, key: uuid(), date: todayBangkokIsoDate() };
@@ -94,8 +94,8 @@ export default function OfficeLocationDialog({ inventory, onClose, onSaved }: {
         {source && <>
           <div className="office-field"><label htmlFor="office-location-target">ตำแหน่งปลายทาง</label>
             <select id="office-location-target" value={destinationId} required disabled={saving} onChange={e => setDestinationId(e.target.value)}>
-              <option value="">{destinations.length ? "เลือกตำแหน่งในออฟฟิศ" : "ไม่มีตำแหน่งอื่นที่เปิดใช้งาน"}</option>
-              {destinations.map(loc => <option key={loc.location_id} value={loc.location_id}>{loc.location_code}</option>)}
+              <option value="">{destinations.length ? "เลือกตำแหน่งจากผังออฟฟิศ K6" : "ไม่มีตำแหน่งปลายทางในผัง K6 ให้เลือก"}</option>
+              {destinations.map(loc => <option key={loc.planned_location_id} value={loc.planned_location_id}>{loc.location_code}</option>)}
             </select>
           </div>
           <div className="office-field"><label htmlFor="office-location-qty">จำนวน ({source.base_unit})</label>
