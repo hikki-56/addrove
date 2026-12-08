@@ -17,6 +17,12 @@ export interface OfficeSetup {
   locations: Location[];
 }
 
+export interface OfficeInventory {
+  products: OfficeProduct[];
+  locations: Pick<Location, "location_id" | "location_code">[];
+  canMove: boolean;
+}
+
 export interface OfficeTransferLine {
   product_id: string;
   quantity: number;

@@ -1,5 +1,5 @@
 import { NextRequest } from "next/server";
-import { GET, POST } from "@/app/api/office/route";
+import { GET, PATCH, POST } from "@/app/api/office/route";
 import { GET as getCuts, POST as postCut } from "@/app/api/office/stock-cuts/route";
 import { createActorFromSession, PERMISSIONS, type Actor } from "@/server/security";
 import { getAuthSession } from "@/server/auth-session";
@@ -49,6 +49,23 @@ test("office catalog is scoped to the fixed office warehouse and setup lists acc
   expect((await GET(get("?warehouse_id=wh-2"))).status).toBe(403);
   const response = await GET(get("?view=setup"));
   expect((await response.json()).data.warehouses).toEqual([{ warehouse_id: "wh-1" }]);
+});
+
+test("the office location action requires move permission for the office warehouse", async () => {
+  for (const [role, warehouseAccess, canMove] of [
+    ["VIEWER", '["wh-6"]', false],
+    ["STAFF", '["wh-1"]', false],
+    ["STAFF", '["wh-6"]', true],
+  ] as const) {
+    jest.mocked(createActorFromSession).mockResolvedValue({ ...actor, role, warehouseAccess });
+    const inventory = await GET(get("?view=inventory"));
+    expect((await inventory.json()).data.canMove).toBe(canMove);
+    if (!canMove) expect((await PATCH(post())).status).toBe(403);
+  }
+  const response = await PATCH(post({ product_id: "p13", from_location_id: "office-A", to_location_id: "other-A",
+    qty: 1, document_date: "2026-12-08", idempotency_key: "cf8c5ba5-50be-4c9f-8e2e-a4055ec4ba86" }));
+  expect(response.status).toBe(400);
+  expect((await response.json()).message).toContain("ปลายทาง");
 });
 
 test("warehouse restrictions apply to source and destination on posting", async () => {

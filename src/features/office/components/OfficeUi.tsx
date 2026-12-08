@@ -38,7 +38,7 @@ export function OfficeDialog({ open, onClose, title, children }: { open: boolean
     if (open && !ref.current?.open) ref.current?.showModal();
     if (!open && ref.current?.open) ref.current?.close();
   }, [open]);
-  return <dialog ref={ref} className="office-dialog" onCancel={onClose} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}><div className="office-dialog-inner"><div className="office-dialog-heading"><h2>{title}</h2><button type="button" aria-label="ปิด" onClick={onClose}><SolarClose /></button></div>{children}</div></dialog>;
+  return <dialog ref={ref} aria-label={title} className="office-dialog" onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}><div className="office-dialog-inner"><div className="office-dialog-heading"><h2>{title}</h2><button type="button" aria-label="ปิด" onClick={onClose}><SolarClose /></button></div>{children}</div></dialog>;
 }
 
 export function OfficeError({ message, retry }: { message: string; retry?: () => void }) {
