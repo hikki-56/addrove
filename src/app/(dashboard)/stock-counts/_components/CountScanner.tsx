@@ -191,7 +191,7 @@ export default function CountScanner({ warehouse }: { warehouse: string }) {
       <CameraBarcodeScannerModal isOpen={camera} onClose={() => setCamera(false)} onScan={scan} feedbackHandledByCaller />
       {error && <M3ErrorBanner message={error} />}
 
-      <div className="order-last sticky bottom-0 z-10 -mx-4 -mb-4 border-t border-[rgba(145,158,171,0.2)] bg-white/95 px-4 pb-4 pt-3 sm:-mx-6 sm:-mb-6 sm:px-6 sm:pb-6 lg:static lg:order-none lg:m-0 lg:border-0 lg:bg-transparent lg:p-0 lg:pt-1">
+      <div className="fixed inset-x-0 bottom-0 z-40 border-t border-[rgba(145,158,171,0.2)] bg-white/95 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))] lg:static lg:z-auto lg:border-0 lg:bg-transparent lg:p-0 lg:pt-1">
         <div className="flex gap-2.5">
           {step === 1
             ? <Link className="m3-btn m3-btn-outline h-12 shrink-0 px-5" href="/dashboard">กลับหน้าหลัก</Link>

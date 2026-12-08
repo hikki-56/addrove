@@ -53,6 +53,7 @@ export default function StockCountWorkspace() {
       : <>
         <div className="w-full lg:w-72">{warehouseField}</div>
         <CountScanner key={warehouse} warehouse={warehouse} />
+        <div aria-hidden="true" className="h-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:hidden" />
       </>)}
   </div>;
 }
