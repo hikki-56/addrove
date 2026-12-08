@@ -17,3 +17,20 @@
 @media(min-width:768px){.office-mobile-available{display:none}}
 
 .office-search:focus-within,.office-field:focus-within{border-color:#1c252e}.office-search input:focus-visible,.office-field input:focus-visible,.office-field select:focus-visible{outline:none}.office-destination>.office-shop-icon{color:#007867}@media(max-width:767px){.office-section-heading h2{display:flex;align-items:center;justify-content:space-between;width:100%;gap:8px}}
+
+@media (max-width: 767px) {
+  .office-dialog {
+    inset: auto 0 var(--office-keyboard-inset, 0px);
+    margin: 0;
+    max-width: none;
+    max-height: min(90dvh, calc(var(--office-visible-height, 100dvh) - env(safe-area-inset-top, 0px) - 8px));
+    overscroll-behavior: contain;
+  }
+  .office-dialog-inner {
+    padding-inline: max(16px, env(safe-area-inset-left)) max(16px, env(safe-area-inset-right));
+  }
+  .office-dialog input, .office-dialog select { font-size: 16px; }
+  .office-dialog-heading button, .office-dialog button[aria-expanded] { min-width: 44px; min-height: 44px; }
+  .office-dialog .office-button { min-height: 44px; }
+  .office-dialog #office-location-barcode { padding-inline-end: 88px; }
+}

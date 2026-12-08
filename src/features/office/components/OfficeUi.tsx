@@ -38,6 +38,30 @@ export function OfficeDialog({ open, onClose, title, children }: { open: boolean
     if (open && !ref.current?.open) ref.current?.showModal();
     if (!open && ref.current?.open) ref.current?.close();
   }, [open]);
+  useEffect(() => {
+    const dialog = ref.current;
+    const viewport = window.visualViewport;
+    if (!open || !dialog || !viewport) return;
+
+    const clearBounds = () => {
+      dialog.style.removeProperty("--office-visible-height");
+      dialog.style.removeProperty("--office-keyboard-inset");
+    };
+    const updateBounds = () => {
+      if (viewport.scale !== 1) return clearBounds();
+      const inset = Math.max(0, document.documentElement.clientHeight - viewport.height - viewport.offsetTop);
+      dialog.style.setProperty("--office-visible-height", `${viewport.height}px`);
+      dialog.style.setProperty("--office-keyboard-inset", `${inset}px`);
+    };
+    updateBounds();
+    viewport.addEventListener("resize", updateBounds);
+    viewport.addEventListener("scroll", updateBounds);
+    return () => {
+      viewport.removeEventListener("resize", updateBounds);
+      viewport.removeEventListener("scroll", updateBounds);
+      clearBounds();
+    };
+  }, [open]);
   return <dialog ref={ref} aria-label={title} className="office-dialog" onCancel={(e) => { e.preventDefault(); onClose(); }} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}><div className="office-dialog-inner"><div className="office-dialog-heading"><h2>{title}</h2><button type="button" aria-label="ปิด" onClick={onClose}><SolarClose /></button></div>{children}</div></dialog>;
 }
 
