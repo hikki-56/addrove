@@ -21,6 +21,7 @@ import {
   type TransferNotification,
 } from "@/lib/transfer-notification-utils";
 import { subscribeTransferSync } from "@/client/transfer-sync-scheduler";
+import { getCountPositions } from "@/lib/stock-count-positions";
 import { createTransferStockSnapshot } from "@/client/transfer-stock-snapshot";
 import { areBarcodesMatching } from "@/lib/barcode-utils";
 import { normalizeWarehouseId, getDefaultLocationsForWarehouse } from "@/lib/warehouse-utils";
@@ -832,7 +833,9 @@ export function useTransferMovement({
 
     if (isMatch) {
       // ขั้นตอนที่ 2 (สแกนต้นทาง) ถูกคอมเมนต์ไว้ชั่วคราว -> ข้ามไปขั้นตอนปลายทางทันที
-      setStaffSuccess(`บาร์โค้ดสินค้าถูกต้องเรียบร้อย! ขั้นตอนถัดไป: สแกน/เลือกตำแหน่งปลายทางใน ${selectedTask.to_warehouse_name}`);
+      setStaffSuccess(getCountPositions(selectedTask.from_warehouse_id)
+        ? "บาร์โค้ดสินค้าถูกต้อง เลือกห้องและชั้นที่หยิบสินค้า"
+        : `บาร์โค้ดสินค้าถูกต้อง เลือกตำแหน่งปลายทางใน ${selectedTask.to_warehouse_name}`);
       setStaffScanProductInput("");
       setStaffScanDestLocationInput("");
 
@@ -1083,7 +1086,8 @@ export function useTransferMovement({
   };
 
   const handleVerifyDestinationLocationBarcode = async (scannedCode: string) => {
-    if (!selectedTask || isStepTransitioningRef.current) return;
+    if (!selectedTask) return;
+    if (isStepTransitioningRef.current && !getCountPositions(selectedTask.to_warehouse_id)?.includes(scannedCode)) return;
     setStaffError("");
     setStaffSuccess("");
 
@@ -1171,6 +1175,12 @@ export function useTransferMovement({
 
   const handleSubmitTransfer = async () => {
     if (!selectedTask || isSubmittingTransfer) return;
+    const sourceRooms = getCountPositions(selectedTask.from_warehouse_id);
+    if (sourceRooms && !sourceRooms.includes(staffScanSourceLocationInput)) {
+      setStaffError("กรุณาเลือกห้องและชั้นที่หยิบสินค้าในโกดัง 5");
+      return;
+    }
+    const sourceLocation = sourceRooms ? staffScanSourceLocationInput : sourceAllocations[0]?.location_id || scannedFromLocation;
     const targetToLocId = (scannedToLocation || staffScanDestLocationInput).trim().toUpperCase();
     if (!targetToLocId) {
       setStaffError(
@@ -1232,7 +1242,7 @@ export function useTransferMovement({
         headers,
         body: JSON.stringify({
           edit_revision: selectedTask.edit_revision ?? 0,
-          from_location_id: sourceAllocations[0]?.location_id || scannedFromLocation,
+          from_location_id: sourceLocation,
           to_location_id: targetToLocId,
           source_allocations: sourceAllocations.length > 0 ? sourceAllocations.map(a => ({ location_id: a.location_id, qty: a.qty })) : undefined,
         }),
@@ -1248,7 +1258,7 @@ export function useTransferMovement({
       const moverStaffName = tabUser?.name || "พนักงาน";
       const moverStaffId = tabUser?.id || "";
       markTransferWaitingApproval(selectedTask.id, {
-        from_location_id: sourceAllocations[0]?.location_id || scannedFromLocation,
+        from_location_id: sourceLocation,
         to_location_id: targetToLocId,
         source_allocations: sourceAllocations.length > 0 ? sourceAllocations.map(a => ({ location_id: a.location_id, qty: a.qty })) : undefined,
         moved_by: moverStaffName,

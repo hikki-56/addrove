@@ -6,6 +6,7 @@ import type { IdempotencyRecord } from "@/server/repositories/interfaces/idempot
 import type { OperationRecord } from "@/server/repositories/interfaces/operation-journal.repository.interface";
 import type { AuditLogEntry } from "@/server/repositories/interfaces/audit.repository.interface";
 import { SheetsDashboardRepository } from "@/server/repositories/sheets/dashboard.repository";
+import { getCountPositions } from "@/lib/stock-count-positions";
 import { normalizeWarehouseId } from "@/lib/warehouse-utils";
 import type { QueryResultRow } from "pg";
 import { insertRow as insertDatabaseRow, query as queryDatabase, updateRecord as updateDatabaseRecord, withDatabaseTransaction } from "./database";
@@ -241,10 +242,14 @@ export class PostgresStockSummaryRepository {
         }
         // Called inside the approval transaction. Allocate actual balances, never
         // treat a display list of locations as one shelf or create negative stock.
+        const roomIndex = getCountPositions(wh)?.indexOf(preferredLocation) ?? -1;
+        // Old shelf codes use rooms A–G and the first digit after the letter for the building floor.
+        const legacyPrefix = roomIndex < 0 ? null : `5${"ABCDEFG"[Math.floor(roomIndex / 2)]}${roomIndex % 2 + 1}%`;
         const rows = await query<StockSummary>(`SELECT s.* FROM stock_summary s JOIN locations l USING(location_id)
             WHERE s.product_id=$1 AND s.warehouse_id=$2 AND s.quantity>0 AND l.active=true
+              AND ($4::text IS NULL OR l.location_code=$5 OR l.location_code LIKE $4 OR l.location_code='')
             ORDER BY coalesce(array_position($3::text[],s.location_id),2147483647),
-                (l.location_code=''),l.location_code,s.source_row`, [prod, wh, preferredIds]);
+                (l.location_code=''),l.location_code,s.source_row`, [prod, wh, preferredIds, legacyPrefix, preferredLocation]);
         const allocations: Array<{ location_id: string; qty: number }> = [];
         let remaining = qty;
         for (const row of rows) {
@@ -253,7 +258,9 @@ export class PostgresStockSummaryRepository {
             allocations.push({ location_id: row.location_id, qty: take });
             remaining = Math.round((remaining - take) * 1000) / 1000;
         }
-        if (remaining > 0) throw new InsufficientStockError("สต็อกต้นทางไม่เพียงพอสำหรับใบเบิกนี้");
+        if (remaining > 0) throw new InsufficientStockError(roomIndex >= 0
+            ? `ยอดใน${preferredLocation} รวมยอดไม่ระบุตำแหน่งไม่เพียงพอสำหรับใบเบิกนี้`
+            : "สต็อกต้นทางไม่เพียงพอสำหรับใบเบิกนี้");
         return allocations;
     }
     async findAll(warehouseId?: string): Promise<StockSummary[]> { return query("SELECT * FROM stock_summary WHERE ($1::text IS NULL OR warehouse_id=$1) ORDER BY source_row", [warehouseId ? await resolveWarehouseId(warehouseId) : null]); }

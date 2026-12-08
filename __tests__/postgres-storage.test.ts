@@ -348,3 +348,33 @@ test("approval allocates a warehouse-wide transfer across actual shelves and una
     expect((await approve(doc.document_id)).status).toBe(200);
     expect(await repo.movements.findByDocumentId(doc.document_id)).toEqual(movements);
 });
+
+test("warehouse five receipts and issues use the selected room and floor", async () => {
+    await query("INSERT INTO warehouses(warehouse_id,warehouse_code,warehouse_name) VALUES('wh-05','WHTRF','Transfer destination') ON CONFLICT (warehouse_id) DO NOTHING");
+    const room = "ห้อง 4 ชั้น 1";
+    const otherFloor = "ห้อง 4 ชั้น 2";
+    const rooms = await repo.locations.findAll("wh-05");
+    expect(rooms.filter(location => /^ห้อง [1-7] ชั้น [12]$/.test(location.location_code))).toHaveLength(14);
+    await query("INSERT INTO locations(location_id,warehouse_id,location_code) VALUES('loc-k5-room4-old','wh-05','5D12-2A')");
+    const p = await repo.products.create({ sku: "ROOM-PICK", barcode: "ROOM-PICK", product_name: "Room pick", category: "test", base_unit: "ชิ้น", minimum_stock: 0, description: "" });
+    const stock = repo.stockSummary;
+    await stock.applyChanges([
+        { productId: p.product_id, warehouseId: "wh-05", locationId: room, delta: 2 },
+        { productId: p.product_id, warehouseId: "wh-05", locationId: otherFloor, delta: 10 },
+        { productId: p.product_id, warehouseId: "wh-05", locationId: "5D12-2A", delta: 3 },
+        { productId: p.product_id, warehouseId: "wh-05", locationId: "", delta: 1 },
+    ]);
+    await expect(stock.allocateTransferSources!(p.product_id, "wh-05", 7, room)).rejects.toThrow(room);
+    const doc = await repo.documents.create({ document_type: "TRANSFER", document_date: "2026-12-08", reference_no: "room-pick", status: "PENDING", created_by: "test",
+        note: JSON.stringify({ product_id: p.product_id, from_warehouse_id: "wh-05", to_warehouse_id: "wh-1", qty: 6 }) });
+    await submitTransferMove({ repo }, doc.document_id, { fromLocationId: room, toLocationId: "A1", userId: "test", userRole: "ADMIN" });
+    await withDatabaseTransaction(() => completeTransfer({ repo }, doc.document_id, "A1", room, "test", "ADMIN"));
+    expect(await repo.movements.getBalance(p.product_id, "wh-05", room)).toBe(0);
+    expect(await repo.movements.getBalance(p.product_id, "wh-05", otherFloor)).toBe(10);
+    expect(await repo.movements.getBalance(p.product_id, "wh-1", "A1")).toBe(6);
+    const incoming = await repo.documents.create({ document_type: "TRANSFER", document_date: "2026-12-08", reference_no: "room-receipt", status: "PENDING", created_by: "test",
+        note: JSON.stringify({ product_id: p.product_id, from_warehouse_id: "wh-1", to_warehouse_id: "wh-05", qty: 2 }) });
+    await submitTransferMove({ repo }, incoming.document_id, { fromLocationId: "A1", toLocationId: room, userId: "test", userRole: "ADMIN" });
+    await withDatabaseTransaction(() => completeTransfer({ repo }, incoming.document_id, room, "A1", "test", "ADMIN"));
+    expect(await repo.movements.getBalance(p.product_id, "wh-05", room)).toBe(2);
+});

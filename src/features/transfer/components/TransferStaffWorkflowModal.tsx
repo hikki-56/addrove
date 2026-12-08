@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { useEscapeKey } from "@/hooks/use-escape-key";
 import { createPortal } from "react-dom";
 import { type TransferNotification, updateTransferTaskProgress, getInStockSourceLocations, isUsableLocationCode } from "@/lib/transfer-notification-utils";
+import { getCountPositions } from "@/lib/stock-count-positions";
 import BarcodeScanInput from "@/components/scanner/BarcodeScanInput";
 import CameraBarcodeScannerModal from "@/components/ui/CameraBarcodeScannerModal";
 import type { Product } from "@/types/models";
@@ -251,6 +252,11 @@ export default function TransferStaffWorkflowModal({
 
   if (!selectedTask || !mounted) return null;
 
+  const sourceRooms = getCountPositions(selectedTask.from_warehouse_id);
+  const destRooms = getCountPositions(selectedTask.to_warehouse_id);
+  // Older saved tasks can reopen at the former source-scanning step.
+  const choosingLocations = staffStep === 3 || (staffStep === 2 && Boolean(sourceRooms || destRooms));
+  const sourceReady = !sourceRooms || sourceRooms.includes(staffScanSourceLocationInput);
   const totalPickedQty = sourceAllocations.reduce((sum, a) => sum + (a.qty || 0), 0);
   const remainingNeeded = Math.max(0, selectedTask.qty - totalPickedQty);
   const isCompleteAlloc = totalPickedQty === selectedTask.qty;
@@ -290,11 +296,11 @@ export default function TransferStaffWorkflowModal({
               <span className="text-sm font-bold text-m3-primary-dark">
                 {staffStep === 4 ? "ครบทุกขั้นตอนแล้ว" : `ขั้นที่ ${staffStep === 1 ? 1 : 2} จาก 2`}
               </span>
-              <span className="text-xs text-m3-grey-500">{staffStep === 1 ? "สแกนสินค้า" : "ตำแหน่งปลายทาง"}</span>
+              <span className="text-xs text-m3-grey-500">{staffStep === 1 ? "สแกนสินค้า" : sourceRooms ? "ตำแหน่งต้นทางและปลายทาง" : "ตำแหน่งปลายทาง"}</span>
             </p>
             <div className="grid grid-cols-2 gap-1.5" aria-hidden="true">
               <span className="h-1 rounded-full bg-m3-primary" />
-              <span className={`h-1 rounded-full transition-colors duration-300 ${staffStep >= 3 ? "bg-m3-primary" : "bg-[rgba(145,158,171,0.24)]"}`} />
+              <span className={`h-1 rounded-full transition-colors duration-300 ${choosingLocations || staffStep === 4 ? "bg-m3-primary" : "bg-[rgba(145,158,171,0.24)]"}`} />
             </div>
           </div>
 
@@ -316,12 +322,29 @@ export default function TransferStaffWorkflowModal({
             </div>
           )}
 
-          {staffStep === 3 && (
+          {choosingLocations && sourceRooms && (
+            <label className="block space-y-2 text-sm font-bold text-m3-grey-800">
+              <span>ห้องและชั้นที่หยิบสินค้าใน {selectedTask.from_warehouse_name}</span>
+              <select className={m3Cls.input} value={staffScanSourceLocationInput}
+                onChange={event => setStaffScanSourceLocationInput(event.target.value)}>
+                <option value="" disabled>เลือกห้องและชั้น</option>
+                {sourceRooms.map(position => <option key={position}>{position}</option>)}
+              </select>
+              <span className="block font-normal">หากยอดในห้องไม่พอ ระบบจะใช้ยอดที่ยังไม่ระบุตำแหน่งของโกดังนี้</span>
+            </label>
+          )}
+          {choosingLocations && sourceReady && (
             <div className="space-y-2">
               <label htmlFor="staff-scan-dest-location" className="block text-sm font-bold text-m3-grey-800">
-                สแกนตำแหน่งปลายทางใน {selectedTask.to_warehouse_name}:
+                {destRooms ? "เลือกห้องและชั้นปลายทางใน" : "สแกนตำแหน่งปลายทางใน"} {selectedTask.to_warehouse_name}
               </label>
-              <BarcodeScanInput
+              {destRooms ? (
+                <select id="staff-scan-dest-location" className={m3Cls.input} value={scannedToLocation}
+                  onChange={event => onVerifyDestinationLocationBarcode(event.target.value)}>
+                  <option value="" disabled>เลือกห้องและชั้น</option>
+                  {destRooms.map(position => <option key={position}>{position}</option>)}
+                </select>
+              ) : <BarcodeScanInput
                 id="staff-scan-dest-location"
                 value={staffScanDestLocationInput}
                 onChange={(val) => {
@@ -334,7 +357,7 @@ export default function TransferStaffWorkflowModal({
                 onOpenScannerModal={() => setCameraTarget("DEST_LOCATION")}
                 inputRef={staffDestLocationInputRef}
                 placeholder="สแกนตำแหน่งปลายทาง..."
-              />
+              />}
             </div>
           )}
 
@@ -390,7 +413,7 @@ export default function TransferStaffWorkflowModal({
           )}
 
           {/* Success note (ข้อความเขียวสั้นตามสเปก S6) — ซ่อนเมื่อแผงยืนยันเขียวของขั้น 2 โชว์อยู่เพื่อไม่ซ้ำซ้อน */}
-          {staffStep !== 4 && !staffError && staffSuccess && !(staffStep === 3 && scannedToLocation) && (
+          {staffStep !== 4 && !staffError && staffSuccess && !(choosingLocations && scannedToLocation) && (
             <M3Banner tone="success" role="status" className="fade-in">
               {staffSuccess}
             </M3Banner>
@@ -531,7 +554,7 @@ export default function TransferStaffWorkflowModal({
         */}
 
         {/* Step 3: Destination Location Confirmation (M16 — bottom sheet มือถือ / dialog จอใหญ่) */}
-        {staffStep === 3 && scannedToLocation && (
+        {choosingLocations && scannedToLocation && sourceReady && (
           <div className="fixed inset-0 z-[100000] flex items-end justify-center bg-m3-grey-800/48 animate-in fade-in duration-200 sm:items-center sm:p-4">
             <div className="w-full space-y-4 rounded-t-3xl bg-white px-5 pt-3 pb-6 text-left shadow-m3-dropdown animate-in slide-in-from-bottom-4 duration-200 sm:max-w-md sm:rounded-2xl sm:p-6">
               <div className="mx-auto h-1 w-10 rounded-full bg-m3-grey-300 sm:hidden" aria-hidden="true" />
@@ -539,7 +562,7 @@ export default function TransferStaffWorkflowModal({
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
                   <SolarCheckCircle size={26} className="shrink-0 text-m3-success" />
-                  <span className="text-lg font-bold text-m3-grey-800">สแกนชั้นวางปลายทางสำเร็จ</span>
+                  <span className="text-lg font-bold text-m3-grey-800">{destRooms ? "ยืนยันห้องและชั้นปลายทาง" : "สแกนชั้นวางปลายทางสำเร็จ"}</span>
                 </div>
                 <button
                   type="button"
@@ -556,6 +579,7 @@ export default function TransferStaffWorkflowModal({
                 </button>
               </div>
 
+              {sourceRooms && <p className="text-sm font-semibold">ตำแหน่งที่หยิบ · {staffScanSourceLocationInput}</p>}
               {/* Target Shelf Box */}
               <div className="space-y-1 rounded-2xl border-2 border-m3-primary bg-[rgba(0,167,111,0.06)] p-4">
                 <div className="flex items-center justify-between gap-2">
@@ -606,7 +630,7 @@ export default function TransferStaffWorkflowModal({
                   }}
                   className="w-full cursor-pointer py-2.5 text-center text-sm font-semibold text-m3-grey-600 transition-colors hover:text-m3-grey-800"
                 >
-                  ต้องการเปลี่ยนตำแหน่ง / สแกนใหม่
+                  เปลี่ยนตำแหน่งปลายทาง
                 </button>
               </div>
             </div>

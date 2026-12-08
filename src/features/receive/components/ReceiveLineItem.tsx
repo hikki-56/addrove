@@ -9,6 +9,7 @@ import type { ScanFeedback } from "@/components/scanner/ScanFeedbackBanner";
 import CameraBarcodeScannerModal from "@/components/ui/CameraBarcodeScannerModal";
 import { M3Dialog, M3NumberTile, m3Cls } from "@/components/ui/m3";
 import { SolarAddLine, SolarAltArrowDown, SolarCheckCircle, SolarClockCircle, SolarDangerTriangle, SolarMapPoint, SolarMinusLine, SolarQrCode } from "@/components/icons";
+import { getCountPositions } from "@/lib/stock-count-positions";
 import { prepareFeedbackAudio } from "@/client/feedback";
 
 export interface ReceiveLineItemProps {
@@ -52,6 +53,7 @@ export default function ReceiveLineItem({
 }: ReceiveLineItemProps) {
   const [isExpanded, setIsExpanded] = React.useState(!isConfirmed);
   const { watch, setValue } = form;
+  const positions = getCountPositions(activeWhId);
 
   const [locScanInput, setLocScanInput] = React.useState("");
   const [extraLocScanInputs, setExtraLocScanInputs] = React.useState<Record<number, string>>({});
@@ -257,39 +259,58 @@ export default function ReceiveLineItem({
           </div>
         </div>
 
-        <div className="relative">
-          <SolarQrCode size={20} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-m3-grey-500" />
-          <input
-            type="text"
-            value={scanValue}
-            onChange={(e) => setScanValue(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                submitScan();
-              }
+        {positions ? (
+          <select
+            aria-label={`เลือกห้องและชั้นสำหรับตำแหน่งที่ ${slotNo}`}
+            value={scannedLoc || ""}
+            onChange={(event) => {
+              const position = event.target.value;
+              if (isPrimary) void handleLocScanSubmit(position);
+              else handleExtraLocScanSubmit(extraIdx!, position);
             }}
-            placeholder="สแกนบาร์โค้ดตำแหน่ง..."
-            aria-label={`สแกนบาร์โค้ดตำแหน่งที่ ${slotNo}`}
-            className={slotScanInputClass}
-          />
-          <button
-            type="button"
-            onClick={() => {
-              prepareFeedbackAudio();
-              onOpenLocationCamera?.();
-              setCameraSlot({ isPrimary, extraIdx });
-            }}
-            aria-label={`เปิดกล้องสแกนตำแหน่งที่ ${slotNo}`}
-            title="เปิดกล้องสแกน"
-            className="absolute top-1/2 right-1.5 flex size-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-m3-grey-700 transition-colors hover:bg-[rgba(145,158,171,0.08)] active:scale-95"
+            className="min-h-12 w-full rounded-xl border border-m3-grey-300 bg-white px-3 text-base"
           >
-            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0118.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
-            </svg>
-          </button>
-        </div>
+            <option value="" disabled>เลือกห้องและชั้น</option>
+            {scannedLoc && !positions.includes(scannedLoc) && (
+              <option value={scannedLoc} disabled>{getLocationDisplay(scannedLoc)}</option>
+            )}
+            {positions.map(position => <option key={position} value={position}>{position}</option>)}
+          </select>
+        ) : (
+          <div className="relative">
+            <SolarQrCode size={20} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-m3-grey-500" />
+            <input
+              type="text"
+              value={scanValue}
+              onChange={(e) => setScanValue(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  submitScan();
+                }
+              }}
+              placeholder="สแกนบาร์โค้ดตำแหน่ง..."
+              aria-label={`สแกนบาร์โค้ดตำแหน่งที่ ${slotNo}`}
+              className={slotScanInputClass}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                prepareFeedbackAudio();
+                onOpenLocationCamera?.();
+                setCameraSlot({ isPrimary, extraIdx });
+              }}
+              aria-label={`เปิดกล้องสแกนตำแหน่งที่ ${slotNo}`}
+              title="เปิดกล้องสแกน"
+              className="absolute top-1/2 right-1.5 flex size-10 -translate-y-1/2 cursor-pointer items-center justify-center rounded-lg text-m3-grey-700 transition-colors hover:bg-[rgba(145,158,171,0.08)] active:scale-95"
+            >
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0118.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z" />
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 13a3 3 0 11-6 0 3 3 0 016 0z" />
+              </svg>
+            </button>
+          </div>
+        )}
 
         <div className="flex w-full min-w-0 items-center justify-between gap-2 rounded-xl border border-[rgba(145,158,171,0.2)] bg-white p-1.5 sm:gap-3 sm:p-2">
           <button
@@ -498,7 +519,7 @@ export default function ReceiveLineItem({
               ) : (
                 <SolarCheckCircle size={20} className="shrink-0" />
               )}
-              <span>{hasUnscannedSlot ? "สแกนตำแหน่งก่อน" : hasNoQty ? "ระบุจำนวนก่อน" : "ยืนยันรายการนี้"}</span>
+              <span>{hasUnscannedSlot ? (positions ? "เลือกห้องและชั้นก่อน" : "สแกนตำแหน่งก่อน") : hasNoQty ? "ระบุจำนวนก่อน" : "ยืนยันรายการนี้"}</span>
             </button>
           </div>
         </div>
