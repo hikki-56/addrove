@@ -1,4 +1,5 @@
 import React from "react";
+import { canReviewStockCounts } from "@/lib/stock-count-access";
 import type { UserRole } from "@/types/models";
 import { canManageUserMenus, MENU_SETTINGS_HREF } from "@/lib/menu-visibility";
 import { BOM_EDITOR_HREF, canEditBom } from "@/lib/bom-editor";
@@ -108,7 +109,7 @@ export function getVisibleNavItems(user: MenuUser, menuHrefs?: string[] | null, 
   const allowed = menuHrefs ?? getAllowedMenuHrefs(user);
   const visible = (menuHrefs ? getSelectableMenuItems(user) : getRoleMenuItems(user))
     .filter((item) => allowed === null || allowed.includes(item.href) ||
-      (item.href === "/stock-counts" && canManageUserMenus(user.email) && allowed.includes("/stock-counts/results")));
+      (item.href === "/stock-counts" && canReviewStockCounts(user.email, user.role) && allowed.includes("/stock-counts/results")));
   // "ระบุตำแหน่งสินค้า" / "คำขอระบุตำแหน่ง": ค่าเริ่มต้น = พนักงานทุกคน + แอดมินเฉพาะ ty (ยืนยันผ่าน can_manage)
   // ตั้งค่าเมนูผู้ใช้ ติ๊กเพิ่มหรือเอาออกได้ทีละเมนู (ดู getAssignLocationAccess)
   const access = getAssignLocationAccess(user.role, user.email, menuHrefs ?? null, canManage);

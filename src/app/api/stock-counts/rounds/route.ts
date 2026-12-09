@@ -1,4 +1,4 @@
-import { canManageUserMenus } from "@/lib/menu-visibility";
+import { canReviewStockCounts } from "@/lib/stock-count-access";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { errorResponse, serverErrorResponse, successResponse, unauthorizedResponse, zodErrorResponse } from "@/server/api-response";
@@ -17,9 +17,9 @@ async function handle(req: NextRequest, action: (actor: Actor, reviewer: boolean
     const actor = await createActorFromSession(req);
     if (!actor) return unauthorizedResponse();
     if (getStorageDriver() !== "postgres") return errorResponse("เมนูตรวจนับต้องใช้ฐานข้อมูล PostgreSQL", 503);
-    const [user] = await query<{ email: string; full_name: string }>("select email, full_name from users where active and user_id=$1", [actor.id]);
+    const [user] = await query<{ email: string; full_name: string; role: Actor["role"] }>("select email, full_name, role from users where active and user_id=$1", [actor.id]);
     if (!user) return unauthorizedResponse();
-    const reviewer = canManageUserMenus(user.email);
+    const reviewer = canReviewStockCounts(user.email, user.role);
     authorize(actor, reviewer ? PERMISSIONS.STOCK_COUNT_VIEW : PERMISSIONS.STOCK_COUNT);
     return successResponse(await action({ ...actor, username: user.full_name }, reviewer));
   } catch (error) {

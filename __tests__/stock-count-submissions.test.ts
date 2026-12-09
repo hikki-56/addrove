@@ -45,9 +45,17 @@ beforeAll(async () => {
     insert into locations(location_id,warehouse_id,location_code) values ('loc-A','wh-01','A1');
     insert into products(product_id,sku,barcode,product_name,base_unit) values ('p1','SKU','12345678','สินค้า','ชิ้น');
     insert into users(user_id,full_name,email,password_hash,role) values
-      ('ty','Owner','ty@stockify.com','x','ADMIN'),('a','Alice','a@example.com','x','STAFF'),('b','Bob','b@example.com','x','ADMIN');`);
+      ('ty','Owner','ty@stockify.com','x','ADMIN'),('a','Alice','a@example.com','x','STAFF'),('b','Bob','b@example.com','x','ADMIN'),
+      ('pui','ปุ๋ย','pui@stockify.com','x','ADMIN');`);
 }, 60000);
 afterAll(async () => { await mockDb?.close(); });
+
+test("Pui's admin account opens the review workspace and can read the daily report", async () => {
+  signIn("pui", "ADMIN");
+  expect((await (await get("")).json()).data).toMatchObject({ reviewer: true, canManageCounts: true });
+  expect((await get("warehouse=wh-01&date=2026-11-21")).status).toBe(200);
+  expect((await post(submission)).status).toBe(403);
+});
 
 test("warehouse 5 accepts the fourteen room/floor positions and saves the entered quantity", async () => {
   await mockDb.exec("insert into warehouses(warehouse_id,warehouse_code,warehouse_name) values ('wh-05','WH5','โกดัง 5')");

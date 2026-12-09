@@ -29,6 +29,14 @@ test("unset settings preserve existing menus; empty settings hide all optional m
   expect(getVisibleNavItems(owner, [], false)).toEqual([]);
 });
 
+test("Pui's admin account can open the count workspace from its saved results menu", () => {
+  const pui = { ...admin, email: "pui@stockify.com" };
+  const results = ["/stock-counts/results"];
+  expect(hrefs(pui, results)).toEqual(["/stock-counts"]);
+  expect(hrefs({ ...pui, role: "STAFF" }, results)).not.toContain("/stock-counts");
+  expect(hrefs({ ...admin, name: "ปุ๋ย" }, results)).not.toContain("/stock-counts");
+});
+
 test("legacy milk defaults apply until an explicit menu list is saved", () => {
   const milk = { ...admin, email: "milk@stockify.com" };
   expect(hrefs(milk)).toEqual(["/products"]);
