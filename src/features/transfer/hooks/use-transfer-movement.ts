@@ -833,9 +833,7 @@ export function useTransferMovement({
 
     if (isMatch) {
       // ขั้นตอนที่ 2 (สแกนต้นทาง) ถูกคอมเมนต์ไว้ชั่วคราว -> ข้ามไปขั้นตอนปลายทางทันที
-      setStaffSuccess(getCountPositions(selectedTask.from_warehouse_id)
-        ? "บาร์โค้ดสินค้าถูกต้อง เลือกห้องและชั้นที่หยิบสินค้า"
-        : `บาร์โค้ดสินค้าถูกต้อง เลือกตำแหน่งปลายทางใน ${selectedTask.to_warehouse_name}`);
+      setStaffSuccess(`บาร์โค้ดสินค้าถูกต้อง ระบุตำแหน่งปลายทางใน ${selectedTask.to_warehouse_name}`);
       setStaffScanProductInput("");
       setStaffScanDestLocationInput("");
 
@@ -1175,12 +1173,7 @@ export function useTransferMovement({
 
   const handleSubmitTransfer = async () => {
     if (!selectedTask || isSubmittingTransfer) return;
-    const sourceRooms = getCountPositions(selectedTask.from_warehouse_id);
-    if (sourceRooms && !sourceRooms.includes(staffScanSourceLocationInput)) {
-      setStaffError("กรุณาเลือกห้องและชั้นที่หยิบสินค้าในโกดัง 5");
-      return;
-    }
-    const sourceLocation = sourceRooms ? staffScanSourceLocationInput : sourceAllocations[0]?.location_id || scannedFromLocation;
+    const sourceLocation = sourceAllocations[0]?.location_id || scannedFromLocation || selectedTask.from_location_id;
     const targetToLocId = (scannedToLocation || staffScanDestLocationInput).trim().toUpperCase();
     if (!targetToLocId) {
       setStaffError(
