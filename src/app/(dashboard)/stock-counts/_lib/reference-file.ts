@@ -83,7 +83,7 @@ export function repairCsvQuotes(text: string) {
 }
 
 function headerKey(value: string) {
-  return value.replace(/^﻿/, "").replace(/[\s()（）*：:_-]+/g, "").trim().toLowerCase();
+  return value.replace(/^\uFEFF/, "").replace(/[\s()（）*：:_-]+/g, "").trim().toLowerCase();
 }
 
 function column(headers: string[], names: string[]) {
@@ -114,7 +114,7 @@ function previewHeaders(table: string[][]) {
   const match = rows.find(r => column(r, SKU_HEADERS) >= 0 || column(r, BARCODE_HEADERS) >= 0)
     ?? rows.find(r => r.some(v => v.trim()));
   return (match ?? [])
-    .map(v => v.replace(/^﻿/, "").replace(/\s+/g, " ").trim())
+    .map(v => v.replace(/^\uFEFF/, "").replace(/\s+/g, " ").trim())
     .filter(Boolean);
 }
 
