@@ -176,6 +176,7 @@ test("header errors mention the columns that were actually found", async () => {
   await expect(readReferenceFile(new File(["วันที่,โกดัง 5,ผู้พิมพ์\n24/11/2569,5,สมชาย\n"], "reference.csv")))
     .rejects.toThrow(/หัวที่พบ: วันที่, โกดัง 5, ผู้พิมพ์/);
 });
+
 test("CSV export with unescaped inch marks in product names keeps every product", async () => {
   const csv = [
     '"","คลัง","","รหัสสินค้า","ชื่อสินค้า","","","","","","หน่วยใหญ่","","หน่วยย่อย"',
