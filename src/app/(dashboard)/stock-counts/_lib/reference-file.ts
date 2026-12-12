@@ -18,6 +18,70 @@ function decodeCsv(bytes: ArrayBuffer) {
   catch { return new TextDecoder("windows-874").decode(bytes); }
 }
 
+function endsField(text: string, at: number) {
+  const c = text[at];
+  return c === undefined || c === "," || c === "\r" || c === "\n";
+}
+
+// Standard CSV check for one record: "valid", "open" (a quoted field continues on the next line) or "invalid".
+function csvRecordState(record: string) {
+  let quoted = false;
+  let fieldStart = true;
+  for (let i = 0; i < record.length; i++) {
+    const c = record[i];
+    if (quoted) {
+      if (c !== '"') continue;
+      if (record[i + 1] === '"') { i++; continue; }
+      if (!endsField(record, i + 1)) return "invalid";
+      quoted = false;
+    } else if (c === '"') {
+      if (!fieldStart) return "invalid";
+      quoted = true;
+    }
+    fieldStart = c === ",";
+  }
+  return quoted ? "open" : "valid";
+}
+
+// Inside a quoted field, a quote closes it only when a delimiter follows; any other quote is literal.
+function repairCsvRecord(record: string) {
+  let out = "";
+  let quoted = false;
+  let fieldStart = true;
+  for (let i = 0; i < record.length; i++) {
+    const c = record[i];
+    if (!quoted) {
+      if (c === '"' && fieldStart) quoted = true;
+      out += c;
+      fieldStart = c === ",";
+      continue;
+    }
+    if (c !== '"') { out += c; continue; }
+    if (endsField(record, i + 1)) { out += '"'; quoted = false; continue; }
+    if (record[i + 1] === '"' && !endsField(record, i + 2)) i++;
+    out += '""';
+  }
+  return out;
+}
+
+// Some ERP exports put inch marks inside quoted names without doubling them, e.g. "ข้อต่อ 1/2"","",...
+// Records that are already standard CSV (including ones Excel re-saved) are left untouched; only broken
+// records are rewritten, so the spreadsheet reader keeps every column in place.
+export function repairCsvQuotes(text: string) {
+  const lines = text.split(/(\r?\n)/);
+  let out = "";
+  let record = "";
+  for (let i = 0; i < lines.length; i += 2) {
+    record += lines[i];
+    const state = csvRecordState(record);
+    const newline = lines[i + 1] ?? "";
+    if (state === "open" && i + 2 < lines.length) { record += newline; continue; }
+    out += (state === "invalid" ? repairCsvRecord(record) : record) + newline;
+    record = "";
+  }
+  return out;
+}
+
 function headerKey(value: string) {
   return value.replace(/^\uFEFF/, "").replace(/[\s()（）*：:_-]+/g, "").trim().toLowerCase();
 }
@@ -102,7 +166,7 @@ export async function readReferenceFile(file: File): Promise<CountReferenceRow[]
   const XLSX = await import("xlsx");
   const bytes = await file.arrayBuffer();
   const book = /\.csv$/i.test(file.name)
-    ? XLSX.read(decodeCsv(bytes), { type: "string", raw: true, sheetRows: 10002 })
+    ? XLSX.read(repairCsvQuotes(decodeCsv(bytes)), { type: "string", raw: true, sheetRows: 10002 })
     : XLSX.read(bytes, { type: "array", sheetRows: 10002 });
   const manySheets = book.SheetNames.length > 1;
   let lastError = "ไม่พบข้อมูลในแผ่นงานแรก";
