@@ -58,11 +58,21 @@ export async function getOfficeShelfDestinations(officeId: string) {
   `, [officeId]);
 }
 
-export async function getOfficeProducts(repo: IStockRepository, warehouseId: string, groupProducts = false): Promise<OfficeProduct[]> {
+export async function resolveOfficeShelf(repo: IStockRepository, officeId: string, targetId: string) {
+  const shelves = await getOfficeShelfDestinations(officeId);
+  const shelf = shelves.find(row => row.planned_location_id === targetId || row.location_id === targetId);
+  if (!shelf) throw new StockValidationError("กรุณาเลือกตำแหน่งปลายทางจากผังออฟฟิศ K6");
+  const locationId = shelf.location_id ?? (await repo.locations.create(CreateLocationSchema.parse({
+    warehouse_id: officeId, location_code: shelf.location_code, location_name: shelf.location_code,
+  }))).location_id;
+  return { location_id: locationId, location_code: shelf.location_code };
+}
+
+export async function getOfficeProducts(repo: IStockRepository, warehouseId: string, groupProducts = false, acceptsBarcode = hasOfficeBarcode): Promise<OfficeProduct[]> {
   const [products, summaries, locations] = await Promise.all([
     repo.products.findAll({ activeOnly: true }), repo.stockSummary.findAll(warehouseId), repo.locations.findAll(warehouseId),
   ]);
-  const productMap = new Map(products.filter((p) => p.active && hasOfficeBarcode(p.barcode)).map((p) => [p.product_id, p]));
+  const productMap = new Map(products.filter((p) => p.active && acceptsBarcode(p.barcode)).map((p) => [p.product_id, p]));
   const locationMap = new Map(locations.filter((l) => l.active).flatMap((l) => [[l.location_id, l], [l.location_code, l]] as const));
   const result = new Map<string, OfficeProduct>();
   for (const stock of summaries) {

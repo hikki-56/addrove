@@ -7,6 +7,9 @@ import { query } from "@/server/repositories/postgres/database";
 import { getOfficeHistory, getOfficeProducts, getOfficeSetup, transferToOffice } from "@/server/services/office.service";
 import { hasOfficeBarcode, matchesOfficeSearch } from "@/lib/office";
 import { cutOfficeStock, OfficeStockCutSchema } from "@/server/services/office-stock-cut.service";
+import { canAddOfficeStock, scanOfficeStock } from "@/server/services/office-scan.service";
+import { withStorageTransaction } from "@/server/storage-transaction";
+import type { Actor } from "@/server/security";
 import { parseOfficeInvoiceReport } from "@/lib/office-invoice-report";
 import {
   buildOfficeInvoiceCutPreview,
@@ -116,6 +119,22 @@ test("office catalog only includes numeric 13-digit barcodes and is scoped to of
   expect(hasOfficeBarcode("12345678")).toBe(false);
   expect(hasOfficeBarcode("A851234510103")).toBe(false);
   expect((await getOfficeProducts(repo, "wh-1", true))[0].quantity).toBe(25);
+});
+
+test("concurrent scans by authorized office staff create one opening unit and preserve other warehouses", async () => {
+  const staff: Actor = { id: "staff", username: "staff", role: "STAFF", warehouseAccess: '["wh-6"]', correlationId: "office-scan" };
+  expect(canAddOfficeStock(staff, "wh-6")).toBe(true);
+  expect(canAddOfficeStock({ ...staff, role: "VIEWER" }, "wh-6")).toBe(false);
+  expect(canAddOfficeStock({ ...staff, warehouseAccess: '["wh-1"]' }, "wh-6")).toBe(false);
+  await query("DELETE FROM stock_summary WHERE warehouse_id='wh-6' AND product_id='p8'");
+  const scan = (key: string) => withStorageTransaction(() =>
+    scanOfficeStock(repo, "wh-6", staff, { barcode: "12345678", idempotency_key: key }));
+  const [first, second] = await Promise.all([scan("first-device"), scan("second-device")]);
+  expect(first).toMatchObject({ status: "added", positions: [{ product_id: "p8", quantity: 1 }] });
+  expect(second.status).toBe("exists");
+  expect((await scan("first-device")).status).toBe("exists");
+  expect(await repo.movements.getWarehouseBalance("p8", "wh-1")).toBe(100);
+  expect((await repo.documents.findAll()).total).toBe(1);
 });
 
 test("confirm immediately transfers from multiple source shelves to the chosen office location", async () => {

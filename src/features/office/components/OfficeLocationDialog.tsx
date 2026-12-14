@@ -5,13 +5,15 @@ import { v4 as uuid } from "uuid";
 import BarcodeScanInput from "@/components/scanner/BarcodeScanInput";
 import CameraBarcodeScannerModal from "@/components/ui/CameraBarcodeScannerModal";
 import { todayBangkokIsoDate } from "@/lib/express-status-utils";
-import type { OfficeInventory } from "@/types/office";
+import { hasOfficeInventoryBarcode } from "@/lib/office";
+import type { OfficeInventory, OfficeProduct, OfficeScanPreview, OfficeScanResult } from "@/types/office";
 import { OfficeDialog, OfficeError, OfficeProductIdentity, officeNumber, officeRequest } from "./OfficeUi";
 
-export default function OfficeLocationDialog({ inventory, onClose, onSaved }: {
+export default function OfficeLocationDialog({ inventory, onClose, onSaved, onScanned }: {
   inventory: OfficeInventory;
   onClose: () => void;
   onSaved: (message: string) => void;
+  onScanned: (items: OfficeProduct[]) => void;
 }) {
   const [input, setInput] = useState("");
   const [barcode, setBarcode] = useState("");
@@ -21,6 +23,12 @@ export default function OfficeLocationDialog({ inventory, onClose, onSaved }: {
   const [qty, setQty] = useState("1");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
+  const [addition, setAddition] = useState<{ barcode: string; product?: OfficeScanPreview } | null>(null);
+  const [sku, setSku] = useState("");
+  const [name, setName] = useState("");
+  const [unit, setUnit] = useState("ชิ้น");
+  const [notice, setNotice] = useState("");
+  const scanAttempt = useRef({ signature: "", key: "" });
   const pending = useRef(false);
   const attempt = useRef<{ payload: string; key: string; date: string } | null>(null);
   const sources = inventory.products.filter(item => item.barcode === barcode);
@@ -28,17 +36,57 @@ export default function OfficeLocationDialog({ inventory, onClose, onSaved }: {
   const destinations = inventory.locations.filter(location => location.location_id !== source?.location_id);
   const destination = destinations.find(location => location.planned_location_id === destinationId);
 
-  function scan(raw: string) {
-    const code = raw.trim();
-    const matches = inventory.products.filter(item => item.barcode === code);
-    setCamera(false);
-    setInput("");
-    setError(matches.length ? "" : `ไม่พบสินค้าบาร์โค้ด ${code} ในสต็อกออฟฟิศ`);
-    setBarcode(matches.length ? code : "");
+  function selectPositions(code: string, matches: OfficeProduct[]) {
+    setBarcode(code);
     const only = matches.length === 1 ? matches[0] : null;
     setSourceKey(only ? JSON.stringify([only.product_id, only.location_id]) : "");
     setDestinationId("");
     setQty(String(Math.min(1, only?.quantity ?? 1)));
+  }
+
+  async function registerScan(code: string, confirmation?: { product_id: string } | { details: { sku: string; product_name: string; base_unit: string } }) {
+    if (pending.current) return;
+    pending.current = true;
+    setSaving(true);
+    setError("");
+    const signature = JSON.stringify([code, confirmation]);
+    if (scanAttempt.current.signature !== signature) scanAttempt.current = { signature, key: uuid() };
+    try {
+      const result = confirmation ? await officeRequest<OfficeScanResult>("/api/office", {
+        method: "PUT", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ barcode: code, ...confirmation, idempotency_key: scanAttempt.current.key }),
+      }) : await officeRequest<OfficeScanResult>(`/api/office?view=scan&barcode=${encodeURIComponent(code)}`);
+      if (result.status === "needs_details") {
+        setAddition({ barcode: code }); setSku(code); setName(""); setUnit("ชิ้น");
+      } else if (result.status === "confirm") {
+        setAddition({ barcode: code, product: result.product });
+      } else {
+        setAddition(null);
+        onScanned(result.positions);
+        selectPositions(code, result.positions);
+        if (result.status === "added") setNotice(`เพิ่ม ${result.positions[0]?.product_name || code} เข้าออฟฟิศแล้ว 1 ${result.positions[0]?.base_unit || "ชิ้น"}`);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "เพิ่มสินค้าไม่สำเร็จ กรุณาลองใหม่");
+    } finally {
+      pending.current = false; setSaving(false);
+    }
+  }
+
+  function scan(raw: string) {
+    if (pending.current) return;
+    const code = raw.trim();
+    setCamera(false); setInput(code); setError(""); setNotice("");
+    if (!hasOfficeInventoryBarcode(code)) { setError("กรุณาสแกนบาร์โค้ด 8 หรือ 13 หลัก"); return; }
+    const matches = inventory.products.filter(item => item.barcode === code);
+    if (matches.length) selectPositions(code, matches);
+    else if (inventory.canAdd) void registerScan(code);
+    else setError(`ไม่พบสินค้าบาร์โค้ด ${code} ในสต็อกออฟฟิศ`);
+  }
+
+  function resetScan() {
+    setBarcode(""); setAddition(null); setInput(""); setNotice(""); setError("");
+    scanAttempt.current = { signature: "", key: "" };
   }
 
   async function save() {
@@ -70,10 +118,32 @@ export default function OfficeLocationDialog({ inventory, onClose, onSaved }: {
   return <>
     <OfficeDialog open={!camera} title="ระบุตำแหน่งสินค้า" onClose={() => { if (!pending.current) onClose(); }}>
       {error && <OfficeError message={error} />}
-      {!barcode ? <>
+      {notice && <p role="status" className="mb-3">{notice}</p>}
+      {addition ? <form className="grid gap-4" onSubmit={event => {
+        event.preventDefault();
+        void registerScan(addition.barcode, addition.product
+          ? { product_id: addition.product.product_id }
+          : { details: { sku: sku.trim(), product_name: name.trim(), base_unit: unit.trim() } });
+      }}>
+        {addition.product ? <>
+          <p>สินค้านี้ยังไม่มีในสต็อกออฟฟิศ</p>
+          <OfficeProductIdentity item={addition.product} />
+        </> : <>
+          <p>บาร์โค้ด <strong>{addition.barcode}</strong> ยังไม่มีในทะเบียนสินค้า กรอกข้อมูลเพื่อเพิ่มเข้าออฟฟิศ</p>
+          <div className="office-field"><label htmlFor="office-new-name">ชื่อสินค้า</label><input id="office-new-name" required maxLength={200} value={name} disabled={saving} onChange={e => setName(e.target.value)} /></div>
+          <div className="office-field"><label htmlFor="office-new-sku">รหัสสินค้า (SKU)</label><input id="office-new-sku" required maxLength={50} value={sku} disabled={saving} onChange={e => setSku(e.target.value)} /></div>
+          <div className="office-field"><label htmlFor="office-new-unit">หน่วยนับ</label><input id="office-new-unit" required maxLength={20} value={unit} disabled={saving} onChange={e => setUnit(e.target.value)} /></div>
+        </>}
+        <p className="office-caption">การเพิ่มนี้จะไม่ตัดสต็อกจากโกดังอื่น คุณเลือกตำแหน่งได้หลังเพิ่มสินค้า</p>
+        <div className="flex flex-wrap justify-end gap-2">
+          <button type="button" className="office-button office-button-outline" disabled={saving} onClick={resetScan}>สแกนใหม่</button>
+          <button type="submit" className="office-button office-button-dark" disabled={saving || (!addition.product && (!sku.trim() || !name.trim() || !unit.trim()))}>{saving ? "กำลังบันทึก…" : `เพิ่มเข้าออฟฟิศ 1 ${addition.product?.base_unit ?? unit.trim()}`}</button>
+        </div>
+      </form> : !barcode ? <>
         <label htmlFor="office-location-barcode" className="mb-2 block">สแกนบาร์โค้ดสินค้า</label>
         <BarcodeScanInput id="office-location-barcode" value={input} onChange={setInput} onScanSubmit={scan}
-          placeholder="บาร์โค้ดสินค้า 13 หลัก" onOpenScannerModal={() => setCamera(true)} />
+          placeholder="บาร์โค้ดสินค้า 8 หรือ 13 หลัก" isProcessing={saving} onOpenScannerModal={() => setCamera(true)} />
+        {inventory.canAdd && <p className="office-caption mt-2">{saving ? "กำลังตรวจสอบสินค้า…" : "หากไม่พบสินค้าในออฟฟิศ คุณสามารถตรวจสอบและกดเพิ่มได้ที่นี่"}</p>}
       </> : <form className="grid gap-4" onSubmit={event => { event.preventDefault(); void save(); }}>
         {source && <OfficeProductIdentity item={source} />}
         {sources.length === 1 && source
@@ -103,7 +173,7 @@ export default function OfficeLocationDialog({ inventory, onClose, onSaved }: {
           </div>
         </>}
         <div className="flex flex-wrap justify-end gap-2">
-          <button type="button" className="office-button office-button-outline" disabled={saving} onClick={() => { setBarcode(""); setError(""); }}>สแกนใหม่</button>
+          <button type="button" className="office-button office-button-outline" disabled={saving} onClick={resetScan}>สแกนใหม่</button>
           <button type="submit" className="office-button office-button-dark" disabled={saving || !source || !destination}>{saving ? "กำลังบันทึก…" : "บันทึกตำแหน่ง"}</button>
         </div>
       </form>}
