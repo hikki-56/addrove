@@ -615,7 +615,7 @@ export async function startQBox(
       started_at: updatedAssignment?.started_at,
       completed_at: updatedAssignment?.completed_at,
     };
-    void markQBoxStatusInSheet({
+    await markQBoxStatusInSheet({
       q_code: q.q_code,
       newStatus: "กำลังหยิบ",
       billNo: doc.reference_no || doc.document_no,
@@ -654,7 +654,7 @@ export async function startQBox(
   if (!result) throw new WorkOrderError("ไม่พบใบงานนี้");
 
   const updatedQ = result.note.q_boxes!.find((b) => b.q_code === q.q_code)!;
-  void markQBoxStatusInSheet({
+  await markQBoxStatusInSheet({
     q_code: q.q_code,
     newStatus: "กำลังหยิบ",
     billNo: doc.reference_no || doc.document_no,
@@ -708,7 +708,7 @@ export async function confirmQItemScan(
     const result = await mutateBillNote(
       repo,
       doc.document_id,
-      (n) => {
+      async (n) => {
         const target = n.items.find((it) => cleanSkuStripHash(it.sku) === cleanSkuStripHash(item.sku));
         if (!target) throw new WorkOrderError("ไม่พบรายการ");
         if (target.qty_picked >= target.qty_required) {
@@ -741,6 +741,30 @@ export async function confirmQItemScan(
         );
 
         if (allBillDone && !hasProblem) {
+          // Imported bills have not posted stock when their Q boxes are assigned.
+          // Post exactly once before entering the packing queue, in this request's
+          // transaction. WORK_ORDER stock was already posted when it was sent.
+          if (!n.issue_document_id) {
+            const byWarehouse = new Map<string, Array<{ product_id: string; location_id: string; qty: number }>>();
+            for (const picked of n.items) {
+              if (!picked.product_id || !picked.location_id) throw new WorkOrderError(`รายการ ${picked.sku} ไม่มีสินค้า/ตำแหน่งหยิบที่ถูกต้อง`);
+              const warehouseId = picked.location_wh || n.warehouse_id;
+              const lines = byWarehouse.get(warehouseId) || [];
+              lines.push({ product_id: picked.product_id, location_id: picked.location_id, qty: picked.qty_picked });
+              byWarehouse.set(warehouseId, lines);
+            }
+            const posted: Array<{ document_id: string; document_no: string }> = [];
+            for (const [warehouseId, lines] of byWarehouse) {
+              posted.push(await issueStock({ repo }, {
+                warehouse_id: warehouseId, lines, document_date: new Date().toISOString().slice(0, 10),
+                reference_no: doc.document_no, note: `ส่งของออก ${n.express_bill_no}`,
+                idempotency_key: `outbound-q-complete-${doc.document_id}-${warehouseId}`,
+                user_id: actor.id, role: actor.role, correlation_id: actor.correlationId,
+              }));
+            }
+            n.issue_document_id = posted[0].document_id;
+            n.issue_document_no = posted.map(issued => issued.document_no).join(", ");
+          }
           assertBillTransition(n.outbound_status, "READY_TO_PACK");
           n.outbound_status = "READY_TO_PACK";
           n.pick_completed_at = new Date().toISOString();
@@ -757,6 +781,9 @@ export async function confirmQItemScan(
       outStatus === "READY_TO_PACK" ? { alsoStatus: billStatusToDocumentStatus("READY_TO_PACK") } : undefined
     );
     if (!result) throw new WorkOrderError("บันทึกไม่สำเร็จ");
+    if (result.note.outbound_status === "READY_TO_PACK") {
+      await repo.documents.updateStatus(result.doc.document_id, billStatusToDocumentStatus("READY_TO_PACK"));
+    }
 
     const itemAfter = result.note.items.find((it) => cleanSkuStripHash(it.sku) === cleanSkuStripHash(item.sku))!;
     const targetAssignment = result.note.q_assignments?.find((a) => a.q_code === q.q_code);
@@ -769,7 +796,7 @@ export async function confirmQItemScan(
         ? "DONE"
         : "PICKING");
 
-    void updateQItemScanInSheet({
+    await updateQItemScanInSheet({
       q_code: q.q_code,
       scanned: item.sku,
       qtyPicked: itemAfter.qty_picked,
@@ -850,7 +877,7 @@ export async function confirmQItemScan(
   const qAfter = result.note.q_boxes!.find((b) => b.q_code === q.q_code)!;
   const itemAfter = qAfter.items.find((it) => cleanSkuStripHash(it.sku) === cleanSkuStripHash(item.sku))!;
 
-  void updateQItemScanInSheet({
+  await updateQItemScanInSheet({
     q_code: qAfter.q_code,
     scanned: itemAfter.sku,
     qtyPicked: itemAfter.qty_picked,
@@ -928,7 +955,7 @@ export async function reportQProblem(
       await repo.documents.updateStatus(result.doc.document_id, billStatusToDocumentStatus("SHORTAGE")).catch(() => {});
     }
 
-    void updateQItemScanInSheet({
+    await updateQItemScanInSheet({
       q_code: q.q_code,
       scanned: item.sku,
       qtyPicked: typeof input.picked_qty === "number" ? input.picked_qty : 0,
@@ -976,7 +1003,7 @@ export async function reportQProblem(
     await repo.documents.updateStatus(result.doc.document_id, billStatusToDocumentStatus("SHORTAGE")).catch(() => {});
   }
 
-  void updateQItemScanInSheet({
+  await updateQItemScanInSheet({
     q_code: q.q_code,
     scanned: item.sku,
     qtyPicked: typeof input.picked_qty === "number" ? input.picked_qty : 0,

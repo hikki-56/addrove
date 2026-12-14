@@ -4,9 +4,12 @@ import { PGlite } from "@electric-sql/pglite";
 import type { QueryResultRow } from "pg";
 import { query, withDatabaseTransaction } from "@/server/repositories/postgres/database";
 import { listProductionBoms, saveProductionBomRoles } from "@/server/production/production-bom.service";
+import { createBomFormula, deleteBomFormula, getBomManagementData, updateProductBomFormula } from "@/server/production/bom-management.service";
 import { getRepository } from "@/server/repositories";
 import { createJobs, submitJobs, startJob, reportProduction, cancelJob, reopenJob, getJobDetail, deleteDraft, updateJob } from "@/server/production/production-job.service";
 import { previewMaterialAvailability, listProductionCapacities } from "@/server/production/production-material.service";
+import { availableMaterialSources } from "@/server/production/production-material-sources.service";
+import { productionBomSelectionSchema } from "@/server/production/production-schemas";
 import { issueStock } from "@/server/services/stock/issue-stock";
 import { moveStock } from "@/server/services/stock/move-stock";
 import { completeTransfer } from "@/server/services/stock/transfer-stock";
@@ -77,6 +80,200 @@ async function fixture(target = 3) {
   return { repo, job, fg, main, shared, selection, input, mainId: Number(m.bom_item_id), sharedId: Number(s.bom_item_id) };
 }
 
+test("pickup planning auto-selects a sole source and requires a valid explicit choice for multiple sources", async () => {
+  const f = await fixture();
+  expect(f.job.material_plan?.selection.material_locations).toEqual({ [f.mainId]: 'raw-A', [f.sharedId]: 'raw-A' });
+  await f.repo.stockSummary.applyChanges([{ productId: f.main.product_id, warehouseId: 'wh-02', locationId: 'fg-A', delta: 30 }]);
+  await expect(createJobs(admin, [f.input])).rejects.toThrow('เลือกจุดรับวัตถุดิบ');
+  for (const invalid of ['raw-other', 'unknown']) {
+    await expect(createJobs(admin, [{ ...f.input, bom: { ...f.selection, material_locations: { [f.mainId]: invalid } } }])).rejects.toThrow('จุดรับไม่มีสต็อกหรือปิดใช้งาน');
+  }
+  await expect(createJobs(admin, [{ ...f.input, bom: { ...f.selection, material_locations: { '99999999': 'raw-A' } } }])).rejects.toThrow('จุดรับวัตถุดิบไม่ตรงกับสูตร');
+  const selection = productionBomSelectionSchema.parse({ ...f.selection, material_locations: { [f.mainId]: 'fg-A' } });
+  const [job] = await createJobs(admin, [{ ...f.input, bom: selection }]);
+  expect((await getJobDetail(job.job_no))?.job.material_plan?.selection.material_locations).toEqual({ [f.mainId]: 'fg-A', [f.sharedId]: 'raw-A' });
+});
+
+test("production pickup reservations protect the chosen shelf while another shelf remains available", async () => {
+  const f = await fixture();
+  await f.repo.stockSummary.applyChanges([{ productId: f.main.product_id, warehouseId: 'wh-02', locationId: 'raw-A', delta: -24 }, { productId: f.main.product_id, warehouseId: 'wh-02', locationId: 'fg-A', delta: 30 }]);
+  await submitJobs(admin, [f.job.job_no]);
+  const [same] = await createJobs(admin, [{ ...f.input, bom: { ...f.selection, material_locations: { [f.mainId]: 'raw-A' } } }]);
+  await expect(submitJobs(admin, [same.job_no])).rejects.toThrow('จุดรับ RAW พร้อมใช้ 0 ต้องการ 6');
+  expect((await getJobDetail(same.job_no))?.job.status).toBe('DRAFT');
+  const [other] = await createJobs(admin, [{ ...f.input, bom: { ...f.selection, material_locations: { [f.mainId]: 'fg-A' } } }]);
+  await submitJobs(admin, [other.job_no]);
+  const sources = await availableMaterialSources(f.repo, [f.main.product_id]);
+  expect(sources.find(l => l.location_id === 'raw-A')?.available).toBe(0);
+  expect(sources.find(l => l.location_id === 'fg-A')?.available).toBe(24);
+  expect((await availableMaterialSources(f.repo, [f.main.product_id], f.job.job_no)).find(l => l.location_id === 'raw-A')?.available).toBe(6);
+});
+
+test("good usage and scrap are deducted only from the saved pickup point and replay does not deduct twice", async () => {
+  const f = await fixture();
+  await f.repo.stockSummary.applyChanges([{ productId: f.main.product_id, warehouseId: 'wh-02', locationId: 'fg-A', delta: 100 }]);
+  await submitJobs(admin, [f.job.job_no]);
+  await startJob(actor, f.job.job_no);
+  const input = { daily_close: true, good_qty: 3, defect_qty: 0, defect_cause: '', note: '', photo_url: '', report_kind: 'FINAL' as const, close_reason: '', receipt_location_id: 'fg-A', idempotency_key: 'saved-pickup-scrap',
+    materials: [{ item_id: f.mainId, used_qty: 6, scrap_qty: 1, scrap_cause: 'ชำรุด' }, { item_id: f.sharedId, used_qty: 3, scrap_qty: 0, scrap_cause: '' }] };
+  await reportProduction(actor, f.job.job_no, input);
+  expect((await reportProduction(actor, f.job.job_no, input)).replayed).toBe(true);
+  const stocks = await query('SELECT location_id,quantity FROM stock_summary WHERE product_id=$1 ORDER BY location_id', [f.main.product_id]);
+  expect(stocks).toEqual([{ location_id: 'fg-A', quantity: 100 }, { location_id: 'raw-A', quantity: 23 }]);
+  expect((await query("SELECT location_id FROM stock_movements WHERE product_id=$1 AND qty_change<0", [f.main.product_id]))).toEqual([{ location_id: 'raw-A' }]);
+});
+
+test("a depleted pickup point blocks reporting without falling back to another shelf or leaving partial changes", async () => {
+  const f = await fixture();
+  await f.repo.stockSummary.applyChanges([{ productId: f.main.product_id, warehouseId: 'wh-02', locationId: 'fg-A', delta: 100 }]);
+  await submitJobs(admin, [f.job.job_no]);
+  await startJob(actor, f.job.job_no);
+  await f.repo.stockSummary.applyChanges([{ productId: f.main.product_id, warehouseId: 'wh-02', locationId: 'raw-A', delta: -25 }]);
+  const before = await query('SELECT * FROM stock_summary WHERE product_id=ANY($1::text[]) ORDER BY product_id,location_id', [[f.main.product_id, f.shared.product_id, f.fg.product_id]]);
+  await expect(reportProduction(actor, f.job.job_no, { good_qty: 3, defect_qty: 0, defect_cause: '', note: '', photo_url: '', report_kind: 'FINAL', close_reason: '', receipt_location_id: 'fg-A', idempotency_key: 'depleted-pickup',
+    materials: [{ item_id: f.mainId, used_qty: 6, scrap_qty: 0, scrap_cause: '' }, { item_id: f.sharedId, used_qty: 3, scrap_qty: 0, scrap_cause: '' }] })).rejects.toThrow('จุดรับ RAW พร้อมใช้ 5 ต้องการ 6');
+  expect(await query('SELECT * FROM stock_summary WHERE product_id=ANY($1::text[]) ORDER BY product_id,location_id', [[f.main.product_id, f.shared.product_id, f.fg.product_id]])).toEqual(before);
+  expect((await getJobDetail(f.job.job_no))?.reports).toEqual([]);
+});
+
+test("legacy jobs without a pickup choice retain warehouse allocation", async () => {
+  const f = await fixture();
+  await query("UPDATE production_material_plans SET selection=selection-'material_locations' WHERE job_no=$1", [f.job.job_no]);
+  await f.repo.stockSummary.applyChanges([{ productId: f.main.product_id, warehouseId: 'wh-02', locationId: 'fg-A', delta: 100 }]);
+  await submitJobs(admin, [f.job.job_no]);
+  await startJob(actor, f.job.job_no);
+  await reportProduction(actor, f.job.job_no, { good_qty: 3, defect_qty: 0, defect_cause: '', note: '', photo_url: '', report_kind: 'FINAL', close_reason: '', receipt_location_id: 'fg-A', idempotency_key: 'legacy-pickup',
+    materials: [{ item_id: f.mainId, used_qty: 6, scrap_qty: 0, scrap_cause: '' }, { item_id: f.sharedId, used_qty: 3, scrap_qty: 0, scrap_cause: '' }] });
+  expect(Number((await query("SELECT quantity FROM stock_summary WHERE product_id=$1 AND location_id='fg-A'", [f.main.product_id]))[0].quantity)).toBe(94);
+});
+
+test("recipe management creates a second formula, protects product ownership and preserves existing production snapshots", async () => {
+  const f = await fixture();
+  const snapshots = await query("SELECT snapshot,selection FROM production_material_plans WHERE job_no=$1", [f.job.job_no]);
+  const stock = await query("SELECT * FROM stock_summary WHERE product_id=ANY($1::text[]) ORDER BY product_id,location_id", [[f.main.product_id, f.shared.product_id]]);
+  const bomId = await withDatabaseTransaction(() => createBomFormula(f.fg.product_id, { unit: "ชุด", base_qty: 2,
+    items: [{ sku: f.main.sku, qty: 4, unit: "ตัว", waste_percentage: 0, is_primary: 1 }] }));
+  let data = await getBomManagementData(f.fg.product_id);
+  expect(data.formulas).toHaveLength(2);
+  const created = data.formulas.find(formula => formula.bom_id === bomId)!;
+  expect(created.edited_at).not.toBeNull();
+  expect(created.items[0]).toMatchObject({ sku: f.main.sku, name: f.main.product_name, qty: 4 });
+  expect(data.production_formulas.find(formula => formula.bom_id === bomId)?.items[0].role_confirmed).toBe(true);
+  expect(data.production_formulas.find(formula => formula.bom_id === bomId)?.edited_at).not.toBeNull();
+  const input = { bom_id: bomId, revision: created.revision, unit: "ชุด", base_qty: 2, items: created.items.map(item => ({ ...item, qty: 6 })) };
+  await expect(withDatabaseTransaction(() => updateProductBomFormula(f.shared.product_id, input))).rejects.toMatchObject({ statusCode: 404 });
+  await withDatabaseTransaction(() => updateProductBomFormula(f.fg.product_id, input));
+  await expect(withDatabaseTransaction(() => deleteBomFormula(f.fg.product_id, bomId, created.revision))).rejects.toMatchObject({ statusCode: 409 });
+  data = await getBomManagementData(f.fg.product_id);
+  const updated = data.formulas.find(formula => formula.bom_id === bomId)!;
+  expect(updated.items[0].qty).toBe(6);
+  await withDatabaseTransaction(() => deleteBomFormula(f.fg.product_id, bomId, updated.revision));
+  expect((await query("SELECT active FROM bom_formulas WHERE bom_id=$1", [bomId]))[0].active).toBe(false);
+  expect(await query("SELECT bom_item_id FROM bom_formula_items WHERE bom_id=$1", [bomId])).toHaveLength(1);
+  expect((await listProductionBoms(f.fg.product_id)).some(formula => formula.bom_id === bomId)).toBe(false);
+  const original = (await getBomManagementData(f.fg.product_id)).formulas[0];
+  await withDatabaseTransaction(() => deleteBomFormula(f.fg.product_id, original.bom_id, original.revision));
+  expect((await getBomManagementData(f.fg.product_id)).formulas).toEqual([]);
+  expect(await query("SELECT snapshot,selection FROM production_material_plans WHERE job_no=$1", [f.job.job_no])).toEqual(snapshots);
+  expect(await query("SELECT * FROM stock_summary WHERE product_id=ANY($1::text[]) ORDER BY product_id,location_id", [[f.main.product_id, f.shared.product_id]])).toEqual(stock);
+  await submitJobs(admin, [f.job.job_no]);
+  expect((await getJobDetail(f.job.job_no))?.job.status).toBe("WAITING");
+});
+
+test("management repairs empty recipes and confirms imported material roles without losing notes", async () => {
+  const f = await fixture();
+  const emptyId = `A-EMPTY-${f.selection.bom_id}`;
+  await query("INSERT INTO bom_formulas(bom_id,fg_sku,fg_name) VALUES($1,$2,'Empty recipe')", [emptyId, f.fg.sku]);
+  let data = await getBomManagementData(f.fg.product_id);
+  const empty = data.formulas.find(formula => formula.bom_id === emptyId)!;
+  expect(empty.items).toEqual([]);
+  expect(data.production_formulas.find(formula => formula.bom_id === emptyId)?.items).toEqual([]);
+  expect(data.production_formulas[0].bom_id).toBe(f.selection.bom_id);
+  expect((await listProductionCapacities(f.repo)).find(c => c.product_id === f.fg.product_id)?.bom_id).toBe(f.selection.bom_id);
+  await withDatabaseTransaction(() => updateProductBomFormula(f.fg.product_id, { bom_id: emptyId, revision: empty.revision, unit: "ชุด", base_qty: 1,
+    items: [{ sku: f.main.sku, qty: 2, unit: "ตัว", waste_percentage: 0, is_primary: 1 }] }));
+  await query("UPDATE bom_formula_items SET source_cells=$2::jsonb WHERE bom_item_id=$1", [f.mainId, JSON.stringify([f.selection.bom_id, f.main.sku, "", "old name", "", "2", "ตัว", "keep original note"])]);
+  data = await getBomManagementData(f.fg.product_id);
+  const original = data.formulas.find(formula => formula.bom_id === f.selection.bom_id)!;
+  await withDatabaseTransaction(() => updateProductBomFormula(f.fg.product_id, { bom_id: original.bom_id, revision: original.revision, unit: original.unit, base_qty: original.base_qty, items: original.items }));
+  const reopened = (await listProductionBoms(f.fg.product_id)).find(formula => formula.bom_id === original.bom_id)!;
+  expect(reopened.items.find(item => item.item_id === f.mainId)?.role_confirmed).toBe(true);
+  expect((await query("SELECT source_cells FROM bom_formula_items WHERE bom_item_id=$1", [f.mainId]))[0].source_cells[7]).toBe("keep original note");
+  expect((await getBomManagementData(f.fg.product_id)).production_formulas.some(formula => formula.bom_id === emptyId)).toBe(true);
+});
+
+test("daily close consumes the recipe for 100 good units plus identified scrap, closes 120 planned units and replays safely", async () => {
+  const f = await fixture(120);
+  await f.repo.stockSummary.applyChanges([{ productId: f.main.product_id, warehouseId: 'wh-02', locationId: 'raw-A', delta: 300 }, { productId: f.shared.product_id, warehouseId: 'wh-02', locationId: 'raw-A', delta: 200 }]);
+  await submitJobs(admin, [f.job.job_no]);
+  await startJob(actor, f.job.job_no);
+  const input = { daily_close: true, good_qty: 100, defect_qty: 20, defect_cause: 'ประกอบเสีย', note: '', photo_url: '', report_kind: 'FINAL' as const,
+    close_reason: 'ปิดยอดประจำวัน ผลิตดี 100 เสีย 20', create_backorder: false, receipt_location_id: 'fg-A', idempotency_key: 'daily-close-120-100-20',
+    materials: [{ item_id: f.mainId, used_qty: 200, scrap_qty: 20, scrap_cause: 'ชิ้นส่วนหลักเสีย' }, { item_id: f.sharedId, used_qty: 100, scrap_qty: 5, scrap_cause: 'ชิ้นส่วนรองเสีย' }] };
+  const first = await reportProduction(actor, f.job.job_no, input);
+  expect(first.job).toMatchObject({ status: 'COMPLETED', produced_good: 100, defect_total: 20 });
+  expect((await reportProduction(actor, f.job.job_no, input)).replayed).toBe(true);
+  const stock = await query("SELECT product_id,quantity FROM stock_summary WHERE location_id='raw-A' AND product_id=ANY($1::text[])", [[f.main.product_id, f.shared.product_id]]);
+  expect(Number(stock.find(s => s.product_id === f.main.product_id)?.quantity)).toBe(110);
+  expect(Number(stock.find(s => s.product_id === f.shared.product_id)?.quantity)).toBe(105);
+  expect(Number((await query("SELECT quantity FROM stock_summary WHERE product_id=$1 AND location_id='fg-A'", [f.fg.product_id]))[0].quantity)).toBe(100);
+  expect(await query('SELECT job_no FROM production_material_reservations WHERE job_no=$1', [f.job.job_no])).toEqual([]);
+  expect(await query('SELECT job_no FROM production_material_plans WHERE parent_job_no=$1', [f.job.job_no])).toEqual([]);
+  const detail = await getJobDetail(f.job.job_no);
+  expect(detail?.reports).toHaveLength(1);
+  expect(detail?.reports[0].material_details).toEqual(expect.arrayContaining([expect.objectContaining({ sku: f.main.sku, used_qty: 200, scrap_qty: 20 }), expect.objectContaining({ sku: f.shared.sku, used_qty: 100, scrap_qty: 5 })]));
+});
+
+test('daily close rejects missing scrap, overridden good usage, partial reports and automatic carry-over without changing stock', async () => {
+  const f = await fixture();
+  await submitJobs(admin, [f.job.job_no]);
+  await startJob(actor, f.job.job_no);
+  const input = { daily_close: true, good_qty: 2, defect_qty: 1, defect_cause: 'ประกอบเสีย', note: '', photo_url: '', report_kind: 'FINAL' as const,
+    close_reason: 'ปิดยอดวันนี้', create_backorder: false, receipt_location_id: 'fg-A',
+    materials: [{ item_id: f.mainId, used_qty: 4, scrap_qty: 1, scrap_cause: 'เสีย' }, { item_id: f.sharedId, used_qty: 2, scrap_qty: 0, scrap_cause: '' }] };
+  const before = await query('SELECT * FROM stock_summary ORDER BY product_id,location_id');
+  const invalid = [
+    { ...input, report_kind: 'PARTIAL' as const }, { ...input, create_backorder: true }, { ...input, defect_cause: '' },
+    { ...input, materials: input.materials.map(i => ({ ...i, scrap_qty: 0 })) },
+    { ...input, material_reason: 'cannot override daily good usage', materials: input.materials.map(i => ({ ...i, used_qty: i.used_qty + 1 })) },
+  ];
+  for (const [index, data] of invalid.entries()) await expect(reportProduction(actor, f.job.job_no, { ...data, idempotency_key: `invalid-daily-close-${index}` })).rejects.toThrow();
+  expect(await query('SELECT * FROM stock_summary ORDER BY product_id,location_id')).toEqual(before);
+  expect((await getJobDetail(f.job.job_no))?.job.status).toBe('IN_PROGRESS');
+  expect((await getJobDetail(f.job.job_no))?.reports).toEqual([]);
+});
+
+test("invalid recipe creation rolls back its header and does not leave an orphan formula", async () => {
+  const f = await fixture();
+  const before = await query("SELECT bom_id FROM bom_formulas WHERE fg_sku=$1 ORDER BY bom_id", [f.fg.sku]);
+  await expect(withDatabaseTransaction(() => createBomFormula(f.fg.product_id, { unit: "ชุด", base_qty: 1,
+    items: [{ sku: "MISSING-MANAGED-MATERIAL", qty: 1, unit: "ตัว", waste_percentage: 0, is_primary: 1 }] }))).rejects.toThrow("ไม่พบรหัสวัตถุดิบ");
+  await expect(withDatabaseTransaction(() => createBomFormula(f.fg.product_id, { unit: "ชุด", base_qty: 1,
+    items: [{ sku: f.main.sku, qty: 1, unit: "ตัว", waste_percentage: 0, is_primary: 0 }] }))).rejects.toThrow("วัตถุดิบหลัก");
+  expect(await query("SELECT bom_id FROM bom_formulas WHERE fg_sku=$1 ORDER BY bom_id", [f.fg.sku])).toEqual(before);
+});
+
+test("incomplete imported recipes stay visible with every material but cannot create production plans", async () => {
+  const f = await fixture();
+  await query("INSERT INTO bom_formula_items(bom_id,rm_sku,rm_name,rm_qty_required,rm_unit,is_primary) VALUES($1,'MISSING-IMPORTED','Original imported material',1,'ชิ้น',0)", [f.selection.bom_id]);
+  const formula = (await listProductionBoms(f.fg.product_id))[0];
+  expect(formula.items).toHaveLength(3);
+  expect(formula.items.find(i => i.sku === 'MISSING-IMPORTED')).toMatchObject({ product_id: '', name: 'Original imported material' });
+  const capacity = (await listProductionCapacities(f.repo)).find(c => c.product_id === f.fg.product_id)!;
+  expect(capacity).toMatchObject({ quantity: null, issue: 'มีสูตร · วัตถุดิบยังจับคู่ไม่ครบ' });
+  const before = await query("SELECT job_no FROM production_jobs ORDER BY job_no");
+  await expect(createJobs(admin, [f.input])).rejects.toThrow('ยังจับคู่ทะเบียนวัตถุดิบ');
+  expect(await query("SELECT job_no FROM production_jobs ORDER BY job_no")).toEqual(before);
+});
+
+test("an empty imported recipe is listed and identified without allowing a production job", async () => {
+  const f = await fixture();
+  await query("DELETE FROM bom_formula_items WHERE bom_id=$1", [f.selection.bom_id]);
+  expect((await listProductionBoms(f.fg.product_id))[0]).toMatchObject({ bom_id: f.selection.bom_id, items: [] });
+  expect((await listProductionCapacities(f.repo)).find(c => c.product_id === f.fg.product_id)).toMatchObject({ quantity: null, issue: 'มีสูตร · ยังไม่มีวัตถุดิบ' });
+  await expect(createJobs(admin, [f.input])).rejects.toThrow('ยังไม่มีรายการวัตถุดิบ');
+});
+
 test("saving selected material roles persists to the formula, preserves source data and existing job snapshots", async () => {
   const f = await fixture();
   const cells = [f.selection.bom_id, f.shared.sku, "barcode", "name", "", 1, "ใบ", "keep note"];
@@ -86,6 +283,7 @@ test("saving selected material roles persists to the formula, preserves source d
   expect(before.items.find(i => i.item_id === f.sharedId)?.role_confirmed).toBe(false);
   const input = { product_id: f.fg.product_id, bom_id: before.bom_id, revision: before.revision!, material_roles: { [f.sharedId]: 0 as const } };
   const saved = await withDatabaseTransaction(() => saveProductionBomRoles(input));
+  expect((await query("SELECT edited_at FROM bom_formulas WHERE bom_id=$1", [input.bom_id]))[0].edited_at).not.toBeNull();
   expect(saved.revision).not.toBe(before.revision);
   const reopened = (await listProductionBoms(f.fg.product_id))[0];
   expect(reopened).toEqual(saved);

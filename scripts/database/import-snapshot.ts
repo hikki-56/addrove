@@ -57,7 +57,10 @@ export async function verifySnapshot(snapshot: Snapshot, model: MigrationModel, 
         const [row] = await execute("SELECT tab_id,headers FROM storage_tabs WHERE name=$1", [tab.name]);
         if (JSON.stringify(row.headers) !== JSON.stringify(tab.values[0] || []))
             throw new Error("Verification failed: original headers");
-        const stored = await execute("SELECT row_no,cells,formulas FROM storage_rows WHERE tab_id=$1 ORDER BY row_no", [row.tab_id]);
+        const stored = await execute(
+            "SELECT row_no,cells,CASE WHEN formulas = 'true'::jsonb THEN cells ELSE formulas END AS formulas FROM storage_rows WHERE tab_id=$1 ORDER BY row_no",
+            [row.tab_id],
+        );
         if (stored.length !== Math.max(0, tab.values.length - 1))
             throw new Error("Verification failed: original row count");
         stored.forEach((r, i) => {

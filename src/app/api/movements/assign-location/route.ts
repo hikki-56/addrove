@@ -12,7 +12,7 @@ import {
   buildAssignSnapshot,
 } from "@/lib/assign-location";
 import { normalizeWarehouseId } from "@/lib/warehouse-utils";
-import { createAssignRequests, AssignRequestError } from "@/server/services/location-assign-requests";
+import { createAssignRequests, AssignRequestError } from "@/server/services/location-assign.service";
 import {
   successResponse,
   errorResponse,

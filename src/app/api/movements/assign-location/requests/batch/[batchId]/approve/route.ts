@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { z } from "zod";
 import { mapStockErrorToResponse } from "@/server/services/stock";
 import { successResponse, errorResponse, unauthorizedResponse, forbiddenResponse, serverErrorResponse } from "@/server/api-response";
-import { approveAssignBatch, AssignRequestError } from "@/server/services/location-assign-requests";
+import { approveAssignBatch, AssignRequestError } from "@/server/services/location-assign.service";
 import { assignRequestActor } from "../../../../_auth";
 
 export const maxDuration = 60;

@@ -1,9 +1,9 @@
 # Migration PRD-SCHEMA-P1 — ขั้นตอนปฏิบัติ (Runbook)
 
 > ปลายทางใน repo: `scripts/migrations/production-schema-p1/` (ไฟล์นี้ = `README.md`)
-> **ข้อตัดสินของ Backend Dev (8 ต.ค. 16:23 น.):** `ProductionJobs!AB` = `version` (lock token หลัก; `updated_at` เป็นการตรวจรอง), `source_job_no` เก็บใน `ProductionHistory!H` (detail JSON), คงเพดาน 30 คอลัมน์ ⇒ `SPEC` ของสคริปต์นี้ใช้ได้ตามเดิม (ดู `docs/production-schema-proposal.md` §19–§20)
+> **ข้อตัดสินของ Backend Dev (8 ต.ค. 16:23 น.):** `ProductionJobs!AB` = `version` (lock token หลัก; `updated_at` เป็นการตรวจรอง), `source_job_no` เก็บใน `ProductionHistory!H` (detail JSON), คงเพดาน 30 คอลัมน์ ⇒ `SPEC` ของสคริปต์นี้ใช้ได้ตามเดิม (ดู `docs/standards/production-schema-proposal.md` §19–§20)
 > **migration นี้ = Phase 1** — ไม่ต้องแก้หรือ redeploy Apps Script web app; การเปลี่ยน Apps Script หลักอยู่ที่ `phase2/` (**PHASE 2: DO NOT APPLY OR DEPLOY WITHOUT USER APPROVAL**)
-> เอกสารออกแบบ: `docs/production-schema-proposal.md` (สำเนาบน box: `/workspace/stockify/PRODUCTION_SCHEMA_PROPOSAL.md`)
+> เอกสารออกแบบ: `docs/standards/production-schema-proposal.md` (สำเนาบน box: `/workspace/stockify/PRODUCTION_SCHEMA_PROPOSAL.md`)
 > จัดทำ 8 ต.ค. 2026 (เวลาไทย) · ยังไม่เคยรันกับชีตจริง · ทดสอบแล้วเฉพาะบน mock (12/12 ผ่าน)
 
 ## ⚠️ ข้อห้าม / เงื่อนไขก่อนเริ่ม

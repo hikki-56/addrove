@@ -1,7 +1,7 @@
 import { withStorageRequest } from "@/server/storage-transaction";
 import { NextRequest } from "next/server";
 import { successResponse, unauthorizedResponse, forbiddenResponse, serverErrorResponse } from "@/server/api-response";
-import { listAssignRequests, type AssignRequestStatus } from "@/server/services/location-assign-requests";
+import { listAssignRequests, type AssignRequestStatus } from "@/server/services/location-assign.service";
 import { assignRequestActor } from "../_auth";
 
 const STATUSES = ["PENDING", "APPROVED", "REJECTED", "CANCELLED", "ALL"] as const;

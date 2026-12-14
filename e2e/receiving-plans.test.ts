@@ -1,0 +1,30 @@
+import { test, expect } from "./fixtures";
+import { createStockFixture, databaseRows, mutate, quantityAt } from "./helpers";
+
+test("create receiving plan, find it in the inbox and cancel without posting stock", async ({ page }) => {
+  const item = await createStockFixture("PLAN");
+  await page.goto("/movements/receive?warehouse_id=wh-01");
+  await page.getByRole("button", { name: "สร้างแผนรับ", exact: true }).click();
+  await page.locator("#plan-warehouse").selectOption("wh-02");
+  await page.getByPlaceholder("เลขที่ใบสั่งซื้อ / ใบกำกับ", { exact: true }).fill(item.sku);
+  await page.getByPlaceholder("พิมพ์ SKU / ชื่อสินค้า / บาร์โค้ด แล้วเลือกจากรายการ…", { exact: true }).fill(item.sku);
+  await page.getByRole("button").filter({ hasText: item.sku }).click();
+  await page.getByPlaceholder("ไม่ตั้งเป้า", { exact: true }).fill("5");
+  const plan = await mutate(page, "/api/receiving-plans", () => page.getByRole("button", { name: "สร้างแผน (1 รายการ)", exact: true }).click());
+  expect(await quantityAt(item.id, "wh-01")).toBe(30);
+  await page.getByRole("button", { name: /^รายการที่ต้องรับ/ }).click();
+  const card = page.getByRole("article").filter({ hasText: plan.document_no });
+  await expect(card).toContainText(plan.warehouse_name);
+  await page.getByRole("button", { name: "แผนทั้งหมด", exact: true }).click();
+  await expect(card).toContainText(plan.warehouse_name);
+  await page.getByRole("button", { name: /^รายการที่ต้องรับ/ }).click();
+  await card.getByRole("button", { name: "รับตามแผนนี้" }).click();
+  await expect(page).toHaveURL(/warehouse_id=wh-02/);
+  await expect(page.getByRole("button", { name: "กำลังรับตามแผน", exact: true })).toHaveAttribute("aria-current", "page");
+  await page.getByRole("button", { name: "แผนทั้งหมด", exact: true }).click();
+  await page.getByRole("article").filter({ hasText: plan.document_no }).getByRole("button", { name: "ยกเลิก", exact: true }).click();
+  await mutate(page, `/api/receiving-plans/${plan.document_id}/cancel`, () => page.getByRole("button", { name: "ยืนยันยกเลิก?", exact: true }).click(), "PATCH");
+  expect((await databaseRows("SELECT status FROM documents WHERE document_id=$1", [plan.document_id]))[0].status).toBe("CANCELLED");
+  expect(await quantityAt(item.id, "wh-01")).toBe(30);
+  expect(await databaseRows("SELECT movement_id FROM stock_movements WHERE product_id=$1", [item.id])).toHaveLength(0);
+});

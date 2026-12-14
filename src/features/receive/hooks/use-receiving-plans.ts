@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePollingWhenVisible } from "@/hooks/use-visibility-polling";
 
 // ============================================================
@@ -78,13 +78,19 @@ export const PLAN_STATUS_LABEL: Record<string, string> = {
 };
 
 export interface UseReceivingPlansOptions {
-  activeWhId: string;
+  warehouseId?: string;
   /** โหลดทุกสถานะ (หน้าแอดมิน "แผนทั้งหมด") — ค่าเริ่มต้นโหลดเฉพาะที่ยังเปิดอยู่ */
   includeAllStatuses?: boolean;
 }
 
-export function useReceivingPlans({ activeWhId, includeAllStatuses = false }: UseReceivingPlansOptions) {
-  const [plans, setPlans] = useState<ReceivingPlanView[]>([]);
+export function useReceivingPlans({ warehouseId, includeAllStatuses = false }: UseReceivingPlansOptions) {
+  const params = new URLSearchParams();
+  if (warehouseId) params.set("warehouse_id", warehouseId);
+  if (!includeAllStatuses) params.set("status", "OPEN");
+  const url = params.size ? `/api/receiving-plans?${params}` : "/api/receiving-plans";
+  const [result, setResult] = useState<{ url: string; plans: ReceivingPlanView[] } | null>(null);
+  const plans = useMemo(() => result?.url === url ? result.plans : [], [result, url]);
+  const latestRequest = useRef(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
@@ -93,28 +99,25 @@ export function useReceivingPlans({ activeWhId, includeAllStatuses = false }: Us
 
   const fetchPlans = useCallback(
     async (initial = false) => {
-      if (!activeWhId) return;
+      const request = ++latestRequest.current;
       if (initial) setLoading(true);
       try {
-        const statusParam = includeAllStatuses ? "" : "&status=OPEN";
-        const res = await fetch(
-          `/api/receiving-plans?warehouse_id=${encodeURIComponent(activeWhId)}${statusParam}`,
-          { cache: "no-store" }
-        );
+        const res = await fetch(url, { cache: "no-store" });
         const json = await res.json();
+        if (request !== latestRequest.current) return;
         if (json.success && Array.isArray(json.data)) {
-          setPlans(json.data as ReceivingPlanView[]);
+          setResult({ url, plans: json.data as ReceivingPlanView[] });
           setError("");
         } else {
           setError(json.message || "โหลดรายการแผนรับสินค้าไม่สำเร็จ");
         }
       } catch {
-        setError("ไม่สามารถเชื่อมต่อระบบได้ กรุณาลองอีกครั้ง");
+        if (request === latestRequest.current) setError("ไม่สามารถเชื่อมต่อระบบได้ กรุณาลองอีกครั้ง");
       } finally {
-        if (initial) setLoading(false);
+        if (request === latestRequest.current) setLoading(false);
       }
     },
-    [activeWhId, includeAllStatuses]
+    [url]
   );
 
   // polling ตอนแท็บ visible — แผนใหม่ที่แอดมินสร้างจะขึ้นเองโดยไม่ต้องรีเฟรชหน้า

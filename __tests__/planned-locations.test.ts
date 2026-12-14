@@ -11,6 +11,7 @@ jest.mock("@/server/repositories/postgres/database", () => ({
 let db: PGlite;
 const migrationsDir = path.join(__dirname, "../supabase/migrations");
 const migration = fs.readFileSync(path.join(migrationsDir, "20261111015526_planned_locations.sql"), "utf8");
+const roomMigration = fs.readFileSync(path.join(migrationsDir, "20261112093737_planned_location_k5_rooms.sql"), "utf8");
 const insert = `INSERT INTO planned_locations
     (warehouse_id, warehouse_prefix, block_number, rack_side, shelf_level)
     VALUES ($1, $2, $3, $4, $5) RETURNING *`;
@@ -56,6 +57,8 @@ test("migration starts empty and replay preserves planned and current location d
     const current = (await db.query("SELECT * FROM locations")).rows;
     const stock = (await db.query("SELECT * FROM stock_summary")).rows;
     await db.exec(migration);
+    await db.exec(roomMigration);
+    await db.exec(roomMigration);
     expect((await db.query("SELECT * FROM planned_locations")).rows).toEqual(planned);
     expect((await db.query("SELECT * FROM locations")).rows).toEqual(current);
     expect((await db.query("SELECT * FROM stock_summary")).rows).toEqual(stock);
@@ -65,10 +68,11 @@ test("migration starts empty and replay preserves planned and current location d
 
 test("supports every warehouse, side and shelf, and derives the office example", async () => {
     for (let number = 1; number <= 6; number++) {
+        const prefix = number === 5 ? "K5A" : `K${number}`;
         for (const side of ["A", "B", "C"]) {
             for (let level = 1; level <= 3; level++) {
-                const result = await db.query(insert, [`wh-0${number}`, `K${number}`, 22, side, level]);
-                expect(result.rows[0]).toMatchObject({ location_code: `K${number}-22-${side}L${level}` });
+                const result = await db.query(insert, [`wh-0${number}`, prefix, 22, side, level]);
+                expect(result.rows[0]).toMatchObject({ location_code: `${prefix}-22-${side}L${level}` });
             }
         }
     }
@@ -89,8 +93,38 @@ test.each([
     ["wh-06", "K1", 22, "A", 1],
     ["wh-07", "K7", 22, "A", 1],
     ["wh-06", "K6", null, "A", 1],
+    ["wh-05", "K5", 11, "A", 1],
+    ["wh-05", "K5H", 11, "A", 1],
+    ["wh-05", "K5a", 11, "A", 1],
+    ["wh-06", "K5A", 11, "A", 1],
+    ["wh-05", "K4A", 11, "A", 1],
 ])("rejects invalid or mismatched location components: %j %j %j %j %j", async (...values) => {
     await expect(db.query(insert, values)).rejects.toThrow();
+});
+
+test("K5 rooms share lock numbers while retaining separate positions and warehouse access", async () => {
+    await db.exec(`INSERT INTO planned_locations
+        (warehouse_id,warehouse_prefix,block_number,rack_side,shelf_level,description)
+        SELECT 'wh-05', 'K5'||room, floor*10+block, side, level,
+            'ห้อง '||room||' | ชั้นอาคาร '||floor
+        FROM (VALUES ('A'),('B'),('C'),('D'),('E'),('F'),('G')) rooms(room)
+        CROSS JOIN generate_series(1,2) floors(floor)
+        CROSS JOIN generate_series(1,3) blocks(block)
+        CROSS JOIN (VALUES ('A'),('B'),('C')) sides(side)
+        CROSS JOIN generate_series(1,3) levels(level)`);
+    const all = await getPlannedLocations(["wh-5"]);
+    expect(all).toHaveLength(378);
+    expect(new Set(all.map(row => row.location_code)).size).toBe(378);
+    for (const room of "ABCDEFG") {
+        const positions = all.filter(row => row.warehouse_prefix === `K5${room}`);
+        expect(positions).toHaveLength(54);
+        expect(positions[0]).toMatchObject({ location_code: `K5${room}-11-AL1`, building_floor: 1 });
+        expect(positions[53]).toMatchObject({ location_code: `K5${room}-23-CL3`, building_floor: 2 });
+    }
+    await expect(db.query(insert, ["wh-05", "K5A", 11, "A", 1])).rejects.toThrow();
+    expect(await getPlannedLocations(["wh-6"])).toEqual([]);
+    expect((await db.query("SELECT location_code FROM locations")).rows).toEqual([{ location_code: "OLD-OFFICE" }]);
+    expect((await db.query("SELECT * FROM stock_movements")).rows).toEqual([]);
 });
 
 test("rejects duplicate positions and derives the new code and timestamp after an edit", async () => {

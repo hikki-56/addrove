@@ -2,7 +2,7 @@
 
 > ปลายทางใน repo: `scripts/migrations/production-schema-p1/phase2/README.md`
 > จัดทำ 8 ต.ค. 2026 (เวลาไทย) · **ยังไม่ apply และยังไม่ deploy** · ทดสอบแล้วเฉพาะแบบออฟไลน์ (mock)
-> เอกสารออกแบบ: `docs/production-schema-proposal.md` §8.3, §19, §20
+> เอกสารออกแบบ: `docs/standards/production-schema-proposal.md` §8.3, §19, §20
 
 ## ทำไมต้องแยกเป็น Phase 2
 การย้าย mutation ทุกอย่างของโมดูลผลิตให้เป็น "คำสั่งเดียวภายใต้ script lock" ต้อง **แก้และ redeploy Apps Script web app ของชีตจริง** ซึ่งกระทบทุกการเขียนของแอป ⇒ ต้องได้รับอนุมัติจากผู้ใช้โดยตรงก่อน (Backend Dev, 8 ต.ค. 16:23 น.)

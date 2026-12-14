@@ -9,4 +9,4 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 <!-- END:nextjs-agent-rules -->
 
 ## Project Conventions
-- Refer to [Naming Conventions](docs/naming-conventions.md) for file and folder naming rules.
+- Refer to [Naming Conventions](docs/standards/naming-conventions.md) for file and folder naming rules.

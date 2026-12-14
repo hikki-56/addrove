@@ -7,8 +7,10 @@ import { query, withDatabaseTransaction } from "@/server/repositories/postgres/d
 import { appendRows, readSheet, updateRow } from "@/server/google-sheets/client";
 import { withStorageRequest } from "@/server/storage-transaction";
 import { createJobs, submitJobs, startJob, reportProduction, deleteDraft, getJobDetail } from "@/server/production/production-job.service";
-import { createProductWithStock } from "@/server/services/create-product";
+import { createProductWithStock } from "@/server/services/create-product.service";
 import { submitTransferMove, completeTransfer } from "@/server/services/stock/transfer-stock";
+import { listBomFormulasForEditor, updateBomFormula } from "@/server/production/bom-editor.service";
+import { createBox, scanItemIntoBox, closeBox, getBoxesOfBillInfo } from "@/server/services/outbound/packing.service";
 let mockDb: PGlite;
 let mockConnectionTail = Promise.resolve();
 jest.mock("pg", () => {
@@ -38,6 +40,43 @@ const root = path.join(__dirname, "..");
 const oldDriver = process.env.STORAGE_DRIVER;
 const oldUrl = process.env.DATABASE_URL;
 
+test("a fully filled box stays closable and only closing the final box makes the bill packed", async () => {
+    const product = (await repo.products.findBySku("TEST"))!;
+    const actor = { id: "test", username: "Test packer", role: "PACKER" as const, correlationId: "packing-regression" };
+    const bill = await repo.documents.create({ document_type: "OUTBOUND_ORDER", document_date: "2026-11-12", reference_no: "E2E-PACK-REGRESSION", status: "PENDING", created_by: actor.id,
+        note: JSON.stringify({ kind: "outbound_bill", outbound_status: "READY_TO_PACK", express_bill_no: "E2E-PACK-REGRESSION", warehouse_id: "wh-1", items: [{ sku: "TEST", product_id: product.product_id, qty_required: 2, qty_picked: 2, status: "PICKED", location_id: "A1" }], box_document_ids: [], exceptions: [] }) });
+    let boxId = "";
+    try {
+        const box = await createBox(repo, bill.document_id, actor);
+        boxId = box.document_id;
+        await scanItemIntoBox(repo, bill.document_id, { sku: "TEST", qty: 2 }, actor);
+        expect(JSON.parse((await repo.documents.findById(bill.document_id))!.note).outbound_status).toBe("PACKING");
+        expect((await getBoxesOfBillInfo(repo, bill.document_id))[0].box_status).toBe("OPEN");
+        await closeBox(repo, bill.document_id, actor);
+        expect(JSON.parse((await repo.documents.findById(bill.document_id))!.note).outbound_status).toBe("PACKED");
+        expect((await getBoxesOfBillInfo(repo, bill.document_id))[0].box_status).toBe("CLOSED");
+    } finally {
+        await query("DELETE FROM documents WHERE document_id=ANY($1::text[])", [[bill.document_id, boxId]]);
+    }
+});
+
+test("BOM editor saves real product names and material quantities against the migrated schema", async () => {
+    await repo.products.create({ sku: "BOM-EDIT-RM", product_name: "Material from master", category: "test", base_unit: "ชิ้น", minimum_stock: 0, description: "" });
+    await query("INSERT INTO bom_formulas(bom_id,fg_sku,fg_name,fg_unit,base_qty) VALUES('BOM-EDITOR-REGRESSION','TEST','Test product','ชิ้น',1)");
+    await query("INSERT INTO bom_formula_items(bom_id,rm_sku,rm_name,rm_qty_required,rm_unit,is_primary) VALUES('BOM-EDITOR-REGRESSION','BOM-EDIT-RM','Old material name',2,'ชิ้น',1)");
+    try {
+        const formula = (await listBomFormulasForEditor()).find(row => row.bom_id === "BOM-EDITOR-REGRESSION")!;
+        await withDatabaseTransaction(() => updateBomFormula({ bom_id: formula.bom_id, revision: formula.revision, unit: "ชิ้น", base_qty: 1, items: formula.items.map(item => ({ ...item, qty: 3 })) }));
+        const [saved] = await query("SELECT rm_name,rm_qty_required FROM bom_formula_items WHERE bom_id='BOM-EDITOR-REGRESSION'");
+        expect(saved.rm_name).toBe("Material from master");
+        expect(Number(saved.rm_qty_required)).toBe(3);
+    } finally {
+        await query("DELETE FROM bom_formula_items WHERE bom_id='BOM-EDITOR-REGRESSION'");
+        await query("DELETE FROM bom_formulas WHERE bom_id='BOM-EDITOR-REGRESSION'");
+        await query("DELETE FROM products WHERE sku='BOM-EDIT-RM'");
+    }
+});
+
 beforeAll(async () => {
     process.env.STORAGE_DRIVER = "postgres";
     process.env.DATABASE_URL = "postgresql://test:test@localhost/test";
@@ -64,7 +103,7 @@ afterAll(async () => {
 test("all schema migrations are rerunnable and server-only RLS is enabled", async () => {
     await mockDb.exec(fs.readFileSync(path.join(root, "supabase/migrations/20261012000000_complete_stockify_storage.sql"), "utf8"));
     const rows = await query("SELECT relname,relrowsecurity FROM pg_class JOIN pg_namespace n ON n.oid=relnamespace WHERE n.nspname='public' AND relkind='r'");
-    expect(rows).toHaveLength(29);
+    expect(rows).toHaveLength(33);
     expect(rows.every(row => row.relrowsecurity)).toBe(true);
     await mockDb.exec("SET ROLE anon;");
     try {

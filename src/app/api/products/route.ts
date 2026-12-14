@@ -16,7 +16,7 @@ import {
 import { readSheet, appendRows, SHEETS, getWarehouseSheetName } from "@/server/google-sheets/client";
 import { ZodError } from "zod";
 import { getStorageDriver } from "@/server/repositories/storage-driver";
-import { createProductWithStock } from "@/server/services/create-product";
+import { createProductWithStock } from "@/server/services/create-product.service";
 
 export async function GET(req: NextRequest) {
   try {

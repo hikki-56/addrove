@@ -19,7 +19,7 @@ interface ReceivingPlanInboxProps {
   plans: ReceivingPlanView[];
   loading: boolean;
   error: string;
-  warehouseName: string;
+  warehouseName?: string;
   /** เลือกแผนเพื่อเริ่ม "รับตามแผน" */
   onSelectPlan: (plan: ReceivingPlanView) => void;
 }
@@ -42,7 +42,7 @@ export default function ReceivingPlanInbox({
   if (plans.length === 0) {
     return (
       <div className={`${cardClass} p-6`}>
-        <M3Empty title={`ไม่มีรายการที่ต้องรับใน${warehouseName}`} icon={<SolarCheckCircle size={36} />} />
+        <M3Empty title={`ไม่มีรายการที่ต้องรับใน${warehouseName || "ทุกโกดัง"}`} icon={<SolarCheckCircle size={36} />} />
       </div>
     );
   }
@@ -61,6 +61,7 @@ export default function ReceivingPlanInbox({
                   <span className={`m3-label ${PLAN_STATUS_TONE[plan.status] || "m3-label-default"}`}>
                     {PLAN_STATUS_LABEL[plan.status] || plan.status}
                   </span>
+                  {!warehouseName && <span className="text-sm text-m3-grey-600">{plan.warehouse_name || plan.warehouse_id}</span>}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-1.5 text-sm text-m3-grey-600">
                   {plan.reference_no && <span>อ้างอิง: {plan.reference_no}</span>}

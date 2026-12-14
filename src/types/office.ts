@@ -17,6 +17,15 @@ export interface OfficeSetup {
   locations: Location[];
 }
 
+export interface OfficeInventory {
+  products: OfficeProduct[];
+  locations: (Pick<Location, "location_id" | "location_code"> & { planned_location_id: string })[];
+  canMove: boolean;
+  canAdd: boolean;
+}
+
+export type OfficeScanResult = { status: "needs_details" } | { status: "added" | "exists"; positions: OfficeProduct[] };
+
 export interface OfficeTransferLine {
   product_id: string;
   quantity: number;

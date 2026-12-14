@@ -9,6 +9,8 @@ import { formatStockLockKey } from "@/server/locking";
 import { StockNotFoundError, StockValidationError, InsufficientStockError } from "@/server/services/stock/stock-errors";
 import { withStorageTransaction } from "@/server/storage-transaction";
 import { todayBangkokIsoDate } from "@/lib/express-status-utils";
+import { query } from "@/server/repositories/postgres/database";
+import { getStorageDriver } from "@/server/repositories/storage-driver";
 
 export const OfficeTransferSchema = z.object({
   from_warehouse_id: z.string().trim().min(1),
@@ -40,11 +42,37 @@ export async function getOfficeSetup(repo: IStockRepository) {
   return { warehouses: warehouses.filter((w) => w.active && !isOfficeWarehouse(w)), office, locations };
 }
 
-export async function getOfficeProducts(repo: IStockRepository, warehouseId: string, groupProducts = false): Promise<OfficeProduct[]> {
+export async function getOfficeShelfDestinations(officeId: string) {
+  if (getStorageDriver() !== "postgres") return [];
+  return query<{ planned_location_id: string; location_id: string | null; location_code: string }>(`
+    SELECT p.planned_location_id, l.location_id, p.location_code
+    FROM planned_locations p
+    LEFT JOIN LATERAL (
+      SELECT location_id, active FROM locations
+      WHERE warehouse_id = p.warehouse_id AND lower(location_code) = lower(p.location_code)
+      ORDER BY (location_code = p.location_code) DESC, source_row LIMIT 1
+    ) l ON true
+    WHERE p.warehouse_id = $1 AND p.warehouse_prefix = 'K6'
+      AND (l.location_id IS NULL OR l.active)
+    ORDER BY p.block_number, p.rack_side, p.shelf_level
+  `, [officeId]);
+}
+
+export async function resolveOfficeShelf(repo: IStockRepository, officeId: string, targetId: string) {
+  const shelves = await getOfficeShelfDestinations(officeId);
+  const shelf = shelves.find(row => row.planned_location_id === targetId || row.location_id === targetId);
+  if (!shelf) throw new StockValidationError("กรุณาเลือกตำแหน่งปลายทางจากผังออฟฟิศ K6");
+  const locationId = shelf.location_id ?? (await repo.locations.create(CreateLocationSchema.parse({
+    warehouse_id: officeId, location_code: shelf.location_code, location_name: shelf.location_code,
+  }))).location_id;
+  return { location_id: locationId, location_code: shelf.location_code };
+}
+
+export async function getOfficeProducts(repo: IStockRepository, warehouseId: string, groupProducts = false, acceptsBarcode = hasOfficeBarcode): Promise<OfficeProduct[]> {
   const [products, summaries, locations] = await Promise.all([
     repo.products.findAll({ activeOnly: true }), repo.stockSummary.findAll(warehouseId), repo.locations.findAll(warehouseId),
   ]);
-  const productMap = new Map(products.filter((p) => p.active && hasOfficeBarcode(p.barcode)).map((p) => [p.product_id, p]));
+  const productMap = new Map(products.filter((p) => p.active && acceptsBarcode(p.barcode)).map((p) => [p.product_id, p]));
   const locationMap = new Map(locations.filter((l) => l.active).flatMap((l) => [[l.location_id, l], [l.location_code, l]] as const));
   const result = new Map<string, OfficeProduct>();
   for (const stock of summaries) {

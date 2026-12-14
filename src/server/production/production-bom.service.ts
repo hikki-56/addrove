@@ -10,27 +10,29 @@ import { ProductionError } from "@/server/production/production-error";
 export async function listProductionBoms(productId?: string): Promise<ProductionBomFormula[]> {
   if (getStorageDriver() !== "postgres") return [];
   const warehouseId = await getProductionMaterialWarehouseId();
-  const formulas = await query(`SELECT f.*,p.product_id,p.base_unit AS stock_unit FROM bom_formulas f
+  const formulas = await query(`SELECT f.*,p.product_id,p.base_unit AS stock_unit,
+    COALESCE(f.edited_at,CASE WHEN pg_input_is_valid(f.source_cells->>8,'timestamp with time zone')
+      THEN CASE WHEN f.updated_at>(f.source_cells->>8)::timestamptz THEN f.updated_at END END) AS edited_at
+    FROM bom_formulas f
     JOIN products p ON p.sku=f.fg_sku AND p.active
     WHERE f.active AND ($1::text IS NULL OR p.product_id=$1 OR p.sku=$1)
     ORDER BY f.fg_sku,f.bom_id`, [productId || null]);
   const materials = await query(`SELECT i.*,p.product_id,p.base_unit AS stock_unit
-    FROM bom_formula_items i JOIN products p ON p.sku=i.rm_sku AND p.active
+    FROM bom_formula_items i LEFT JOIN products p ON p.sku=i.rm_sku AND p.active
     ORDER BY i.bom_id,i.bom_item_id`);
-  const counts = await query("SELECT bom_id,count(*)::integer AS total FROM bom_formula_items GROUP BY bom_id");
-  return formulas.map((f): ProductionBomFormula | null => {
+  return formulas.map((f): ProductionBomFormula => {
     const items = materials.filter(i => i.bom_id === f.bom_id).map(i => ({
-      item_id: Number(i.bom_item_id), product_id: String(i.product_id), sku: String(i.rm_sku), name: String(i.rm_name), barcode: String(i.rm_barcode),
-      qty: Number(i.rm_qty_required), unit: String(i.rm_unit), stock_unit: String(i.stock_unit), warehouse_id: warehouseId,
+      item_id: Number(i.bom_item_id), product_id: i.product_id ? String(i.product_id) : "", sku: String(i.rm_sku), name: String(i.rm_name), barcode: String(i.rm_barcode),
+      qty: Number(i.rm_qty_required), unit: String(i.rm_unit), stock_unit: i.stock_unit ? String(i.stock_unit) : "", warehouse_id: warehouseId,
       is_primary: Number(i.is_primary), role_confirmed: !Array.isArray(i.source_cells) || i.source_cells.length === 0 || String(i.source_cells[4] ?? "").trim() !== "", waste_percentage: Number(i.waste_percentage),
     }));
-    // Missing/inactive material references cannot make a recipe look complete.
-    if (!items.length || items.length !== Number(counts.find(c => c.bom_id === f.bom_id)?.total || 0)) return null;
+    // Keep incomplete recipes visible for repair. Preview validation blocks production
+    // until every material has an active catalog reference and the recipe has items.
     return { bom_id: String(f.bom_id), product_id: String(f.product_id), sku: String(f.fg_sku), name: String(f.fg_name),
       label: `${f.bom_id} · ${items.filter(i => i.is_primary === 1).map(i => i.name).join(" / ") || f.fg_name}`,
-      unit: String(f.fg_unit), stock_unit: String(f.stock_unit), base_qty: Number(f.base_qty), items,
+      unit: String(f.fg_unit), stock_unit: String(f.stock_unit), base_qty: Number(f.base_qty), items, edited_at: f.edited_at ? String(f.edited_at) : null,
       revision: createHash("sha256").update(JSON.stringify([f.updated_at, f.base_qty, f.fg_unit, f.stock_unit, items])).digest("hex") };
-  }).filter((f): f is ProductionBomFormula => f !== null);
+  }).sort((a, b) => Number(!a.items.length || a.items.some(i => !i.product_id)) - Number(!b.items.length || b.items.some(i => !i.product_id)));
 }
 
 export async function getProductionBomPreview(selection: ProductionBomSelection, productId: string, targetQty: number) {
@@ -70,6 +72,6 @@ export async function saveProductionBomRoles(input: {
     cells[4] = role === 1 ? "ตัวหลัก" : "ตัวรอง";
     await query("UPDATE bom_formula_items SET is_primary=$3,source_cells=$4::jsonb WHERE bom_id=$1 AND bom_item_id=$2", [input.bom_id, id, role, JSON.stringify(cells)]);
   }
-  await query("UPDATE bom_formulas SET updated_at=now() WHERE bom_id=$1", [input.bom_id]);
+  await query("UPDATE bom_formulas SET updated_at=now(),edited_at=now() WHERE bom_id=$1", [input.bom_id]);
   return (await listProductionBoms(input.product_id)).find(f => f.bom_id === input.bom_id)!;
 }

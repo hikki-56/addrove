@@ -2,7 +2,7 @@ import { withStorageRequest } from "@/server/storage-transaction";
 import { NextRequest } from "next/server";
 import { z } from "zod";
 import { successResponse, errorResponse, unauthorizedResponse, forbiddenResponse, notFoundResponse, serverErrorResponse } from "@/server/api-response";
-import { editAssignBatch, getAssignBatch, listAssignBatchEdits, AssignRequestError } from "@/server/services/location-assign-requests";
+import { editAssignBatch, getAssignBatch, listAssignBatchEdits, AssignRequestError } from "@/server/services/location-assign.service";
 import { assignRequestActor } from "../../../_auth";
 
 const Body = z.object({

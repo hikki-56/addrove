@@ -73,6 +73,10 @@ export default function TransferStaffWorkflowModal({
   const [cameraTarget, setCameraTarget] = useState<"PRODUCT" | "SOURCE_LOCATION" | "DEST_LOCATION" | null>(null);
   const [fetchedLoc, setFetchedLoc] = useState<string>("");
 
+  useEffect(() => {
+    setCameraTarget(null);
+  }, [selectedTask?.id, staffStep, scannedToLocation]);
+
   // จำนวนต่อกล่อง (products.units_per_carton) — ใช้จาก products prop ก่อน ถ้าไม่มีค่อยดึงจาก /api/products เดิม
   const [fetchedUpc, setFetchedUpc] = useState<number | null>(null);
   const propUpc = (() => {
@@ -243,7 +247,7 @@ export default function TransferStaffWorkflowModal({
     }
   }, [selectedTask?.id, staffStep]);
 
-  useEscapeKey(!!selectedTask && mounted, onClose);
+  useEscapeKey(!!selectedTask && mounted && cameraTarget === null, onClose);
 
   if (!selectedTask || !mounted) return null;
 
@@ -645,7 +649,15 @@ export default function TransferStaffWorkflowModal({
       </div>
       <CameraBarcodeScannerModal
         isOpen={cameraTarget !== null}
-        onClose={() => setCameraTarget(null)}
+        onClose={() => {
+          const inputRef = cameraTarget === "PRODUCT"
+            ? staffProductInputRef
+            : cameraTarget === "SOURCE_LOCATION"
+              ? staffSourceLocationInputRef
+              : staffDestLocationInputRef;
+          setCameraTarget(null);
+          inputRef.current?.focus();
+        }}
         onScanSuccess={(code) => {
           const target = cameraTarget;
           setCameraTarget(null);

@@ -1,18 +1,21 @@
 import { NextRequest } from "next/server";
-import { GET, POST } from "@/app/api/office/route";
+import { GET, PATCH, POST } from "@/app/api/office/route";
+import { GET as getCuts, POST as postCut } from "@/app/api/office/stock-cuts/route";
 import { createActorFromSession, PERMISSIONS, type Actor } from "@/server/security";
 import { getAuthSession } from "@/server/auth-session";
-import { getOfficeSetup, getOfficeProducts, getOfficeHistory, transferToOffice } from "@/server/services/office.service";
+import { getOfficeSetup, getOfficeProducts, getOfficeHistory, getOfficeShelfDestinations, transferToOffice } from "@/server/services/office.service";
 import { getRoleMenuItems } from "@/components/layout/nav-items";
 import { getGrantedPermissions } from "@/lib/menu-grants";
 
 jest.mock("@/server/auth-session", () => ({ getAuthSession: jest.fn() }));
-jest.mock("@/server/repositories", () => ({ getRepository: () => ({}) }));
+jest.mock("@/server/repositories", () => ({
+  getRepository: () => ({ warehouses: { findAll: async () => [{ active: true, warehouse_id: "wh-6", warehouse_code: "WH06" }] } }),
+}));
 jest.mock("@/server/storage-transaction", () => ({ withStorageRequest: (handler: unknown) => handler }));
 jest.mock("@/server/security", () => ({ ...jest.requireActual("@/server/security"), createActorFromSession: jest.fn() }));
 jest.mock("@/server/services/office.service", () => ({
   ...jest.requireActual("@/server/services/office.service"),
-  getOfficeSetup: jest.fn(), getOfficeProducts: jest.fn(), getOfficeHistory: jest.fn(), transferToOffice: jest.fn(),
+  getOfficeSetup: jest.fn(), getOfficeProducts: jest.fn(), getOfficeHistory: jest.fn(), getOfficeShelfDestinations: jest.fn(), transferToOffice: jest.fn(),
 }));
 
 const actor: Actor = { id: "staff", username: "Staff", role: "WAREHOUSE_STAFF", warehouseAccess: '["wh-1","wh-6"]', correlationId: "office-test", grantedPermissions: [PERMISSIONS.OFFICE_TRANSFER] };
@@ -28,6 +31,7 @@ beforeEach(() => {
   jest.mocked(getOfficeSetup).mockResolvedValue(setup as never);
   jest.mocked(getOfficeProducts).mockResolvedValue([]);
   jest.mocked(getOfficeHistory).mockResolvedValue([]);
+  jest.mocked(getOfficeShelfDestinations).mockResolvedValue([]);
   jest.mocked(transferToOffice).mockResolvedValue({ document_id: "posted" } as never);
 });
 
@@ -46,6 +50,37 @@ test("office catalog is scoped to the fixed office warehouse and setup lists acc
   expect((await GET(get("?warehouse_id=wh-2"))).status).toBe(403);
   const response = await GET(get("?view=setup"));
   expect((await response.json()).data.warehouses).toEqual([{ warehouse_id: "wh-1" }]);
+});
+
+test("the office location action requires move permission for the office warehouse", async () => {
+  for (const [role, warehouseAccess, canMove] of [
+    ["VIEWER", '["wh-6"]', false],
+    ["STAFF", '["wh-1"]', false],
+    ["STAFF", '["wh-6"]', true],
+  ] as const) {
+    jest.mocked(createActorFromSession).mockResolvedValue({ ...actor, role, warehouseAccess });
+    const inventory = await GET(get("?view=inventory"));
+    expect((await inventory.json()).data.canMove).toBe(canMove);
+    if (!canMove) expect((await PATCH(post())).status).toBe(403);
+  }
+  const response = await PATCH(post({ product_id: "p13", from_location_id: "office-A", to_location_id: "other-A",
+    qty: 1, document_date: "2026-12-08", idempotency_key: "cf8c5ba5-50be-4c9f-8e2e-a4055ec4ba86" }));
+  expect(response.status).toBe(400);
+  expect((await response.json()).message).toContain("ปลายทาง");
+});
+
+test("inventory offers the office K6 plan instead of legacy positions", async () => {
+  jest.mocked(getOfficeSetup).mockResolvedValue({ ...setup, locations: [{ location_id: "old", location_code: "OLD" }] } as never);
+  jest.mocked(getOfficeShelfDestinations).mockResolvedValue([
+    { planned_location_id: "plan-a", location_id: null, location_code: "K6-22-AL1" },
+    { planned_location_id: "plan-b", location_id: "live-b", location_code: "K6-22-AL2" },
+  ]);
+  const response = await GET(get("?view=inventory"));
+  expect((await response.json()).data.locations).toEqual([
+    { planned_location_id: "plan-a", location_id: "plan-a", location_code: "K6-22-AL1" },
+    { planned_location_id: "plan-b", location_id: "live-b", location_code: "K6-22-AL2" },
+  ]);
+  expect(getOfficeShelfDestinations).toHaveBeenCalledWith("wh-6");
 });
 
 test("warehouse restrictions apply to source and destination on posting", async () => {
@@ -76,4 +111,22 @@ test("employee roles have an office-products menu", () => {
     expect(getRoleMenuItems({ role }).some((item) => item.href === "/products/office")).toBe(true);
     expect(getRoleMenuItems({ role }).some((item) => item.href === "/outbound/office")).toBe(false);
   }
+});
+
+test("the headquarters cut menu grants only that operation and still requires headquarters access", async () => {
+  const href = "/office-stock-cuts";
+  expect(getRoleMenuItems({ role: "ADMIN" }).some(item => item.href === href)).toBe(true);
+  expect(getGrantedPermissions("VIEWER", [href])).toEqual([PERMISSIONS.OFFICE_STOCK_CUT]);
+  jest.mocked(createActorFromSession).mockResolvedValue(null);
+  expect((await postCut(post())).status).toBe(401);
+  jest.mocked(createActorFromSession).mockResolvedValue(actor);
+  expect((await postCut(post())).status).toBe(403);
+  const granted = { ...actor, grantedPermissions: [PERMISSIONS.OFFICE_STOCK_CUT] };
+  jest.mocked(createActorFromSession).mockResolvedValue({ ...granted, warehouseAccess: '["wh-1"]' });
+  expect((await getCuts(get())).status).toBe(403);
+  expect((await postCut(post())).status).toBe(403);
+  jest.mocked(createActorFromSession).mockResolvedValue(granted);
+  expect((await getCuts(get("?warehouse_id=wh-1"))).status).toBe(200);
+  expect(getOfficeProducts).toHaveBeenCalledWith(expect.anything(), "wh-6", true);
+  expect((await postCut(post({ ...body, warehouse_id: "wh-1" }))).status).toBe(400);
 });

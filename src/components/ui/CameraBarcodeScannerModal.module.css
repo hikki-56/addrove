@@ -1,0 +1,4 @@
+/* CameraScanGuide renders the white corners within the visible video bounds. */
+.viewport :global([id="qr-shaded-region"]) > div {
+  display: none;
+}

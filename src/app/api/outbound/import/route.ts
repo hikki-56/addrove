@@ -314,7 +314,7 @@ async function handlePOST(req: NextRequest) {
     }
 
     if (syncEntries.length > 0) {
-      void syncBillQAssignmentsToSheet(syncEntries);
+      await syncBillQAssignmentsToSheet(syncEntries);
     }
 
     return successResponse(

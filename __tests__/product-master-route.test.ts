@@ -4,12 +4,12 @@ import { GET } from "@/app/api/products/route";
 import { getAuthSession } from "@/server/auth-session";
 import { getRepository } from "@/server/repositories";
 import { readSheet } from "@/server/google-sheets/client";
-import { createProductWithStock } from "@/server/services/create-product";
+import { createProductWithStock } from "@/server/services/create-product.service";
 
 jest.mock("@/server/auth-session", () => ({ getAuthSession: jest.fn() }));
 jest.mock("@/server/repositories", () => ({ getRepository: jest.fn() }));
 jest.mock("@/server/storage-transaction", () => ({ withStorageRequest: (handler: unknown) => handler }));
-jest.mock("@/server/services/create-product", () => ({ createProductWithStock: jest.fn() }));
+jest.mock("@/server/services/create-product.service", () => ({ createProductWithStock: jest.fn() }));
 jest.mock("@/server/google-sheets/client", () => ({
   readSheet: jest.fn(), appendRows: jest.fn(), SHEETS: { PRODUCTS: "PRODUCTS" },
   getWarehouseSheetName: () => "โกดัง1",

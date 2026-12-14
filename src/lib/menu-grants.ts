@@ -16,6 +16,8 @@ const EXPRESS = [P.EXPRESS_IMPORT_VIEW, P.EXPRESS_IMPORT_MANAGE];
 /** เมนู → สิทธิ์ที่หน้าและ API ของเมนูนั้นต้องใช้ (เมนูระบบของ ty ไม่อยู่ในตารางนี้ จึงให้สิทธิ์ไม่ได้) */
 export const MENU_GRANT_PERMISSIONS: Record<string, readonly Permission[]> = {
   "/dashboard": [P.STOCK_VIEW],
+  "/stock-counts": [P.STOCK_COUNT, P.STOCK_COUNT_VIEW],
+  "/stock-counts/results": [P.STOCK_COUNT_VIEW],
   "/movements/receive": RECEIVE,
   "/staff/receive": RECEIVE,
   "/movements/receive/history": [P.STOCK_VIEW, P.DOCUMENT_VIEW],
@@ -28,6 +30,7 @@ export const MENU_GRANT_PERMISSIONS: Record<string, readonly Permission[]> = {
   "/movements/transfer": TRANSFER,
   "/staff/transfer": TRANSFER,
   "/temporary-stock-cuts": [P.STOCK_VIEW],
+  "/office-stock-cuts": [P.OFFICE_STOCK_CUT],
   "/movements/transfer/history": [P.STOCK_VIEW, P.DOCUMENT_VIEW],
   "/outbound": [P.STOCK_VIEW, P.OUTBOUND_IMPORT, P.OUTBOUND_APPROVE],
   "/outbound/office": [P.STOCK_VIEW, P.DOCUMENT_VIEW, P.OFFICE_TRANSFER],

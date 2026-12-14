@@ -24,6 +24,8 @@ export interface ProductionBomFormula {
   base_qty: number;
   items: ProductionBomMaterial[];
   revision?: string;
+  /** Last committed change to the master recipe; optional in older job snapshots. */
+  edited_at?: string | null;
 }
 
 /** Each factor means stock units per one recipe unit, explicitly supplied for mismatches. */
@@ -32,6 +34,8 @@ export interface ProductionBomSelection {
   fg_factor?: number;
   material_factors?: Record<string, number>;
   material_roles?: Record<string, 0 | 1>;
+  /** Pickup location per recipe item, saved with the job rather than the master BOM. */
+  material_locations?: Record<string, string>;
   revision?: string;
   all_materials_confirmed?: boolean;
 }
@@ -41,6 +45,8 @@ export interface ProductionCapacity {
   bom_id: string;
   quantity: number | null;
   unit: string;
+  /** Recipe exists but needs catalog or material data before production. */
+  issue?: string;
 }
 
 export interface ProductionMaterialRequirement extends ProductionBomMaterial {
@@ -69,6 +75,7 @@ export interface ProductionMaterialStockLocation {
   location_code: string;
   location_name: string;
   quantity: number;
+  available?: number;
 }
 
 export interface ProductionMaterialPlan {
@@ -82,9 +89,9 @@ export interface ProductionMaterialPlan {
 
 export interface ProductionMaterialActual {
   item_id: number;
-  /** Includes materials consumed by defective finished units. */
+  /** Daily close: recipe usage for good output. Legacy reports may include defective output. */
   used_qty: number;
-  /** Additional component waste before assembly, excluded from used_qty. */
+  /** Additional material loss by SKU, excluded from used_qty and deducted separately. */
   scrap_qty: number;
   scrap_cause: string;
 }

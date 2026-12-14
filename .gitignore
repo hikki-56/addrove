@@ -13,6 +13,9 @@
 # testing
 /coverage
 /artifacts/
+/.next-e2e/
+/playwright-report/
+/test-results/
 
 # next.js
 /.next/
@@ -72,6 +75,7 @@ Desktop.ini
 
 # local archives / exports
 *.bundle
+*.xlsx
 
 
 # real Sheet exports must never be committed

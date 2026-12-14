@@ -49,8 +49,10 @@ const pathTitles: Record<string, { parent: string; title: string }> = {
   "/outbound/upload": { parent: "ส่งของออก", title: "นำเข้าบิลจากไฟล์ Express" },
   "/users/cards": { parent: "การตั้งค่า", title: "บัตรบาร์โค้ดพนักงาน" },
   "/stock": { parent: "คลังสินค้า", title: "ตรวจสอบสต็อก" },
-  "/stock-counts": { parent: "การตรวจนับ", title: "ผลการตรวจนับสต็อก" },
+  "/stock-counts": { parent: "การตรวจนับ", title: "ตรวจนับสต็อก" },
+  "/stock-counts/results": { parent: "การตรวจนับ", title: "ผลตรวจนับสต็อก" },
   "/temporary-stock-cuts": { parent: "การทำรายการ", title: "ตัดสต็อกชั่วคราว" },
+  "/office-stock-cuts": { parent: "การทำรายการ", title: "ตัดสต็อกสำนักงานใหญ่" },
   "/locations": { parent: "คลังสินค้า", title: "ตำแหน่งสินค้าในโกดัง" },
   "/movements/receive": { parent: "การเคลื่อนไหว", title: "รับสินค้าเข้า (Admin)" },
   "/movements/receive/history": { parent: "การเคลื่อนไหว", title: "ประวัติรับสินค้าเข้าโกดัง" },
@@ -141,7 +143,7 @@ export default function DashboardHeader({
       : pathname.startsWith("/production/jobs/")
         ? { parent: "งานผลิต", title: "รายละเอียดงานผลิต" }
         : pathname.startsWith("/production/tables/")
-          ? { parent: "วางแผนผลิต", title: "ยืนยันวัตถุดิบ" }
+          ? { parent: "งานผลิต", title: "บันทึกผลผลิต" }
           : { parent: "Stockify", title: "ภาพรวม" });
 
   const visibleItems = getVisibleNavItems(user, menu_hrefs, can_manage);

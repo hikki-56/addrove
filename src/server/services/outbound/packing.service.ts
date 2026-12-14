@@ -154,7 +154,7 @@ export async function createBox(
 
 /**
  * สแกนสินค้าใส่กล่องปัจจุบัน — ต้องเป็นสินค้าในบิล + รวมแล้วไม่เกินที่หยิบมาได้
- * ถ้าครบทุกรายการหลังใส่กล่องนี้ → บิล PACKED อัตโนมัติ
+ * บิลยังเป็น PACKING จนกว่ากล่องสุดท้ายจะถูกปิดและพร้อมพิมพ์สติกเกอร์
  */
 export async function scanItemIntoBox(
   repo: IStockRepository,
@@ -211,49 +211,13 @@ export async function scanItemIntoBox(
     else n.items.push({ sku: item.sku, product_id: item.product_id, qty: input.qty });
   });
 
-  // เช็คครบทุกรายการ → PACKED
-  const packedNow = await getPackedQtyBySku(repo, billDoc.document_id);
-  const allBoxed = billNote.items.every(
-    (it) => it.qty_picked === 0 || (packedNow.get(cleanSkuStripHash(it.sku)) || 0) >= it.qty_picked
-  );
-  let billStatus: string = billNote.outbound_status;
-  if (allBoxed) {
-    const result = await mutateBillNote(repo, billDoc.document_id, (n) => {
-      assertBillTransition(n.outbound_status, "PACKED");
-      n.outbound_status = "PACKED";
-      n.packed_at = new Date().toISOString();
-    }, { alsoStatus: billStatusToDocumentStatus("PACKED") });
-    if (result) billStatus = result.note.outbound_status;
-
-    // อัปเดตสถานะกล่อง Q ใน Google Sheets เป็น "แพ็กเสร็จแล้ว"
-    const billRef = billNote.express_bill_no || billDoc.reference_no || billDoc.document_no;
-    if (billNote.q_assignments && billNote.q_assignments.length > 0) {
-      for (const qa of billNote.q_assignments) {
-        void markQBoxStatusInSheet({
-          q_code: qa.q_code,
-          newStatus: "แพ็กเสร็จแล้ว",
-          billNo: billRef,
-        });
-      }
-    }
-    if (billNote.q_boxes && billNote.q_boxes.length > 0) {
-      for (const qb of billNote.q_boxes) {
-        void markQBoxStatusInSheet({
-          q_code: qb.q_code,
-          newStatus: "แพ็กเสร็จแล้ว",
-          billNo: billRef,
-        });
-      }
-    }
-  }
-
   return {
     box_no: openBox.note.box_no,
     box_document_no: openBox.doc.document_no,
     sku: item.sku,
     qty_in_boxes: alreadyPacked + input.qty,
     qty_picked: item.qty_picked,
-    bill_status: billStatus,
+    bill_status: billNote.outbound_status,
   };
 }
 
@@ -267,7 +231,7 @@ export async function closeBox(
   if (!billDoc) throw new Error("ไม่พบบิลนี้");
   const billNote = parseBillNote(billDoc);
   if (!billNote) throw new Error("ข้อมูลบิลไม่ถูกต้อง");
-  if (billNote.outbound_status !== "PACKING") {
+  if (!["PACKING", "PACKED"].includes(billNote.outbound_status)) {
     throw new Error(`บิลนี้ไม่ได้อยู่ในสถานะกำลังแพ็ก (ปัจจุบัน: ${billNote.outbound_status})`);
   }
 
@@ -282,6 +246,19 @@ export async function closeBox(
     n.box_status = "CLOSED";
   });
   if (!result) throw new Error("ปิดกล่องไม่สำเร็จ");
+  const packedNow = await getPackedQtyBySku(repo, billDoc.document_id);
+  const allBoxed = billNote.items.every(item => item.qty_picked === 0 || (packedNow.get(cleanSkuStripHash(item.sku)) || 0) >= item.qty_picked);
+  if (allBoxed && billNote.outbound_status !== "PACKED") {
+    await mutateBillNote(repo, billDoc.document_id, note => {
+      assertBillTransition(note.outbound_status, "PACKED");
+      note.outbound_status = "PACKED";
+      note.packed_at = new Date().toISOString();
+    }, { alsoStatus: billStatusToDocumentStatus("PACKED") });
+    const billRef = billNote.express_bill_no || billDoc.reference_no || billDoc.document_no;
+    for (const box of [...(billNote.q_assignments || []), ...(billNote.q_boxes || [])]) {
+      await markQBoxStatusInSheet({ q_code: box.q_code, newStatus: "แพ็กเสร็จแล้ว", billNo: billRef });
+    }
+  }
   void actor;
 
   return {

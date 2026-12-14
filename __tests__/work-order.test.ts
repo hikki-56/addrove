@@ -405,5 +405,17 @@ describe("ใบงานกล่อง Q — ปัญหาและการ
 
     savedNote = JSON.parse(docs.find((d) => d.document_no === "BIL-20260914-000001")!.note);
     expect(savedNote.outbound_status).toBe("READY_TO_PACK");
+    expect(issueStock).toHaveBeenCalledTimes(1);
+    expect(issueStock).toHaveBeenCalledWith({ repo }, expect.objectContaining({
+      warehouse_id: "wh-01",
+      lines: expect.arrayContaining([
+        { product_id: "prod-a", location_id: "A-01", qty: 2 },
+        { product_id: "prod-b", location_id: "B-02", qty: 1 },
+      ]),
+      idempotency_key: "outbound-q-complete-doc-bil-1-wh-01",
+    }));
+    expect(savedNote.issue_document_id).toBe("iss-mock-1");
+    await expect(confirmQItemScan(repo, "Q2", "885002", packerB)).rejects.toThrow();
+    expect(issueStock).toHaveBeenCalledTimes(1);
   });
 });

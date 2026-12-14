@@ -9,7 +9,7 @@ import ScanFeedbackBanner from "@/components/scanner/ScanFeedbackBanner";
 import CameraBarcodeScannerModal from "@/components/ui/CameraBarcodeScannerModal";
 
 import { useReceiveMovement } from "@/features/receive/hooks/use-receive-movement";
-import { useReceivingPlans, isPlanOpen } from "@/features/receive/hooks/use-receiving-plans";
+import { useReceivingPlans } from "@/features/receive/hooks/use-receiving-plans";
 import ReceiveLinesTable from "./ReceiveLinesTable";
 import ReceiveConfirmModal from "./ReceiveConfirmModal";
 import ReceiveSuccessCard from "./ReceiveSuccessCard";
@@ -63,7 +63,10 @@ export default function ReceiveWorkspace() {
   });
 
   // โหลดทุกสถานะ — inbox กรองเอาเฉพาะที่ยังเปิด, แท็บ "แผนทั้งหมด" ใช้ทั้งชุด (แอดมิน)
-  const plansHook = useReceivingPlans({ activeWhId, includeAllStatuses: true });
+  const plansHook = useReceivingPlans({
+    warehouseId: isAdmin ? undefined : activeWhId,
+    includeAllStatuses: true,
+  });
 
   const {
     form,
@@ -95,7 +98,7 @@ export default function ReceiveWorkspace() {
     restoredInfo,
   } = receiveHook;
 
-  const openPlans = plansHook.plans.filter(isPlanOpen);
+  const { openPlans } = plansHook;
 
   // ส่งเอกสารรับเข้า (ตามแผนหรือทั่วไป) สำเร็จ → ดึงสถานะแผนล่าสุด
   useEffect(() => {
@@ -179,7 +182,10 @@ export default function ReceiveWorkspace() {
             <button
               key={btn.value}
               type="button"
-              onClick={() => setMode(btn.value)}
+              onClick={() => {
+                setIsCameraOpen(false);
+                setMode(btn.value);
+              }}
               aria-current={active ? "page" : undefined}
               className={`relative flex h-11 shrink-0 cursor-pointer items-center gap-2 rounded-full px-4 text-sm font-semibold whitespace-nowrap transition-colors sm:h-14 sm:rounded-none sm:px-0 sm:after:absolute sm:after:inset-x-0 sm:after:bottom-0 sm:after:h-0.5 sm:after:rounded-full ${
                 active
@@ -207,7 +213,7 @@ export default function ReceiveWorkspace() {
             plans={openPlans}
             loading={plansHook.loading}
             error={plansHook.error}
-            warehouseName={activeWhName}
+            warehouseName={isAdmin ? undefined : activeWhName}
             onSelectPlan={handleSelectPlan}
           />
         </>
@@ -335,7 +341,11 @@ export default function ReceiveWorkspace() {
             onRemove={remove}
             onScanLocation={handleScanLocationForLine}
             onScanFeedback={setScanFeedback}
-            onOpenConfirmModal={() => setConfirmModalOpen(true)}
+            onOpenLocationCamera={() => setIsCameraOpen(false)}
+            onOpenConfirmModal={() => {
+              setIsCameraOpen(false);
+              setConfirmModalOpen(true);
+            }}
           />
           </div>
 
@@ -344,7 +354,10 @@ export default function ReceiveWorkspace() {
               form={form}
               fields={fields}
               confirmedLines={confirmedLines}
-              onOpenConfirmModal={() => setConfirmModalOpen(true)}
+              onOpenConfirmModal={() => {
+                setIsCameraOpen(false);
+                setConfirmModalOpen(true);
+              }}
             />
           </div>
           </div>
@@ -364,7 +377,10 @@ export default function ReceiveWorkspace() {
             feedbackHandledByCaller
             feedback={scanFeedback}
             isOpen={isCameraOpen}
-            onClose={() => setIsCameraOpen(false)}
+            onClose={() => {
+              setIsCameraOpen(false);
+              barcodeInputRef.current?.focus();
+            }}
             onScan={(scannedText, playSound) => {
               return handleScanBarcode(scannedText, playSound);
             }}

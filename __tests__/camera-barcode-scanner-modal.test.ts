@@ -13,8 +13,10 @@ jest.mock("react", () => ({
   useState: (initial: unknown) => [initial === "" ? mockManualCode : initial, mockSetState],
   useRef: (initial: unknown) => ({ current: initial }),
   useCallback: (callback: unknown) => callback,
+  useId: () => "camera-scanner-test",
   useEffect: (effect: () => unknown) => { mockEffects.push(effect); },
 }));
+jest.mock("@/components/ui/CameraBarcodeScannerModal.module.css", () => ({ viewport: "camera-scanner-viewport" }));
 jest.mock("@/hooks/use-escape-key", () => ({ useEscapeKey: jest.fn() }));
 jest.mock("@/client/feedback", () => ({
   feedbackSuccess: jest.fn(), feedbackError: jest.fn(), prepareFeedbackAudio: jest.fn(), playSuccessSound: jest.fn(), setCameraScanActive: jest.fn(),

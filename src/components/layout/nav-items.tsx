@@ -94,10 +94,7 @@ export function getRoleMenuItems(user: MenuUser): NavItem[] {
   );
 }
 
-/**
- * Checkboxes in เมนูผู้ใช้: every menu for every user. Ticking a menu outside the role is an
- * explicit grant (see src/lib/menu-grants.ts). System menus stay restricted to ty@stockify.com.
- */
+
 export function getSelectableMenuItems(user: MenuUser): NavItem[] {
   return getAllMenuItems(user.role).filter((item) =>
     !SYSTEM_MENU_HREFS.includes(item.href) || isSystemMenuUser(user.email)
@@ -108,8 +105,7 @@ export function getVisibleNavItems(user: MenuUser, menuHrefs?: string[] | null, 
   const allowed = menuHrefs ?? getAllowedMenuHrefs(user);
   const visible = (menuHrefs ? getSelectableMenuItems(user) : getRoleMenuItems(user))
     .filter((item) => allowed === null || allowed.includes(item.href));
-  // "ระบุตำแหน่งสินค้า" / "คำขอระบุตำแหน่ง": ค่าเริ่มต้น = พนักงานทุกคน + แอดมินเฉพาะ ty (ยืนยันผ่าน can_manage)
-  // ตั้งค่าเมนูผู้ใช้ ติ๊กเพิ่มหรือเอาออกได้ทีละเมนู (ดู getAssignLocationAccess)
+
   const access = getAssignLocationAccess(user.role, user.email, menuHrefs ?? null, canManage);
   const assignItems: NavItem[] = [];
   if (access.assign) assignItems.push({
@@ -166,6 +162,18 @@ export const navItems: NavItem[] = [
       </div>
     ),
     roles: ["ADMIN", "VIEWER", "WAREHOUSE_STAFF", "PACKER"],
+  },
+  {
+    href: "/stock-counts",
+    label: "ตรวจนับสต็อก",
+    roles: ["ADMIN", "MANAGER", "WAREHOUSE_STAFF"],
+    icon: <Icon><rect x="4" y="4" width="16" height="17" rx="2" /><path d="M9 3h6v3H9zM8 13l3 3 5-6" /></Icon>,
+  },
+  {
+    href: "/stock-counts/results",
+    label: "ผลตรวจนับสต็อก",
+    roles: ["ADMIN", "MANAGER", "WAREHOUSE_STAFF"],
+    icon: <Icon><rect x="4" y="3" width="16" height="18" rx="2" /><path d="M8 8h8M8 12h8M8 16h5" /></Icon>,
   },
   {
     href: "/movements/receive",
@@ -297,6 +305,12 @@ export const navItems: NavItem[] = [
       </div>
     ),
     roles: ["ADMIN", "WAREHOUSE_STAFF", "APPROVER"],
+  },
+  {
+    href: "/office-stock-cuts",
+    label: "ตัดสต็อกสำนักงานใหญ่",
+    icon: <Icon><path d="M3 7h18v14H3zM3 7l3-4h12l3 4M8 14h8" /></Icon>,
+    roles: ["ADMIN"],
   },
   {
     href: "/temporary-stock-cuts",

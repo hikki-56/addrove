@@ -4,6 +4,10 @@ export function hasOfficeBarcode(barcode: string): boolean {
   return /^\d{13}$/.test(barcode.trim());
 }
 
+export function hasOfficeInventoryBarcode(barcode: string): boolean {
+  return /^\d{8}$/.test(barcode.trim()) || hasOfficeBarcode(barcode);
+}
+
 // The existing headquarters (K6) is the office warehouse. Planned locations
 // remain separate; this feature only uses active locations in the master.
 export function isOfficeWarehouse(warehouse: Warehouse): boolean {
