@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { correctionJoin } from "./count-correction.service";
 import { CountProblem } from "./count-problem";
 import { productComparison } from "./count-reference.service";
 import { productTotals } from "@/lib/count-comparison";
@@ -45,9 +46,11 @@ export async function findCountLocation(warehouse: string, scan: string) {
 
 export function countReport(warehouse: string, date: string) {
   return query<CountReportEntry>(`select e.request_id, e.shelf_code, e.product_id, e.sku, e.product_name,
-      e.base_unit, e.entered_qty as quantity, e.counter_name, e.counted_at, p.barcode
+      e.base_unit, coalesce(correction.quantity,e.entered_qty) as quantity, e.counter_name, e.counted_at, p.barcode,
+      coalesce(correction.version,0) as edit_version, r.closed_at is null as editable
     from stock_count_entries e join stock_count_rounds r using(round_id)
     join products p on p.product_id=e.product_id
+    ${correctionJoin("$1")}
     where r.warehouse_id=$1 and e.counted_at >= ($2::date::timestamp at time zone 'Asia/Bangkok')
       and e.counted_at < (($2::date + 1)::timestamp at time zone 'Asia/Bangkok')
     order by e.counted_at desc, e.request_id`, [warehouse, date]);

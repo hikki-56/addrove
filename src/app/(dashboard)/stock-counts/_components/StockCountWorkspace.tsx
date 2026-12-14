@@ -4,12 +4,13 @@ import { useEffect, useState } from "react";
 import { SolarBuildings } from "@/components/icons";
 import { M3Empty, M3ErrorState, M3Field, M3Loading, m3Cls } from "@/components/ui/m3";
 import { errorText, getCount } from "@/app/(dashboard)/stock-counts/_lib/count-client";
+import EditCountDialog, { type EditTarget } from "./EditCountDialog";
 import AdminCountPanel from "./AdminCountPanel";
 import CountScanner from "./CountScanner";
 import RoundWorkspace from "./RoundWorkspace";
 
 interface WarehouseOption { warehouse_id: string; warehouse_name: string }
-interface Access { warehouses: WarehouseOption[]; userId: string; reviewer: boolean; canManageCounts: boolean }
+interface Access { warehouses: WarehouseOption[]; userId: string; reviewer: boolean; canManageCounts: boolean; canEdit: boolean }
 
 export default function StockCountWorkspace() {
   const [access, setAccess] = useState<Access>();
@@ -30,6 +31,7 @@ export default function StockCountWorkspace() {
     }).catch(e => { if (!controller.signal.aborted) setError(errorText(e)); });
     return () => controller.abort();
   }, [attempt]);
+  const [editing, setEditing] = useState<EditTarget>();
   const [version, setVersion] = useState(0);
   const selected = access?.warehouses.find(w => w.warehouse_id === warehouse);
   const warehouseField = access && selected && <M3Field label="โกดังที่ตรวจนับ" className="w-full">
@@ -47,13 +49,18 @@ export default function StockCountWorkspace() {
     {access && !selected && <div className="m3-card p-4 sm:p-6">
       <M3Empty title="ไม่มีโกดังที่ได้รับสิทธิ์ตรวจนับ" icon={<SolarBuildings size={36} />} />
     </div>}
-    {access?.canManageCounts && <AdminCountPanel warehouses={access.warehouses} version={version} onImported={() => setVersion(n => n + 1)} />}
+    {access?.canManageCounts && <AdminCountPanel onEdit={access.canEdit ? setEditing : undefined} warehouses={access.warehouses} version={version} onImported={() => setVersion(n => n + 1)} />}
     {access && selected && (access.reviewer
-      ? <RoundWorkspace key={warehouse + version} warehouse={warehouse} warehouseName={selected.warehouse_name} selector={warehouseField} />
+      ? <RoundWorkspace key={warehouse} version={version}
+          onEdit={access.canEdit ? entry => setEditing({ warehouse, warehouseName: selected.warehouse_name, entries: [entry] }) : undefined} warehouse={warehouse} warehouseName={selected.warehouse_name} selector={warehouseField} />
       : <>
         <div className="w-full lg:w-72">{warehouseField}</div>
         <CountScanner key={warehouse} warehouse={warehouse} />
         <div aria-hidden="true" className="h-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:hidden" />
       </>)}
+    {editing && <EditCountDialog target={editing} onClose={() => {
+      setEditing(undefined);
+      setVersion(n => n + 1);
+    }} />}
   </div>;
 }

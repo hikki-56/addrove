@@ -8,6 +8,7 @@ import { productTotals } from "@/lib/count-comparison";
 import { PostgresStockRepository } from "@/server/repositories/postgres/stock.repository";
 import { query, withDatabaseTransaction } from "@/server/repositories/postgres/database";
 import { dailyComparison, importCountReference, productComparison, warehouseReference } from "@/server/services/count-reference.service";
+import { correctCount, correctionCommand } from "@/server/services/count-correction.service";
 import { countReport, findCountProduct, submitCount } from "@/server/services/count-round.service";
 
 let mockDb: PGlite;
@@ -258,6 +259,46 @@ test("a reference file barcode column is used when the product code does not mat
     const day = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" });
     const report = await dailyComparison(warehouse, day, []);
     expect(report.totals).toEqual([expect.objectContaining({ product_id: product.product_id, sku: "SKU-BAR-3", expected: 9 })]);
+});
+
+test("admin corrections replace one scan only and preserve retries, conflicts and history", async () => {
+    const warehouse = "wh-edit";
+    await query("insert into warehouses(warehouse_id,warehouse_code,warehouse_name) values($1,'EDIT','Edit')", [warehouse]);
+    await query("insert into locations(location_id,warehouse_id,location_code) values('edit-a',$1,'A'),('edit-b',$1,'B')", [warehouse]);
+    const product = await repo.products.create({
+        sku: "EDIT-SKU", product_name: "Correctable", category: "test", barcode: "EDIT-BAR",
+        base_unit: "ชิ้น", minimum_stock: 0, description: "",
+    });
+    const admin = { id: "admin-edit", username: "Editor", role: "ADMIN" as const, correlationId: randomUUID() };
+    const staff = { ...admin, id: "staff-edit", username: "Counter", role: "WAREHOUSE_STAFF" as const, warehouseAccess: warehouse };
+    const scan = { action: "submit" as const, warehouse, product: product.product_id, shelf: "A", quantity: 7, request: randomUUID() };
+    await submitCount(scan, staff);
+    const cmd = correctionCommand.parse({ action: "correct", warehouse, request: scan.request, version: 0, quantity: 4.125 });
+    await expect(correctCount(cmd, staff)).rejects.toMatchObject({ status: 403 });
+    await expect(correctCount({ ...cmd, warehouse: "wh-other" }, admin)).rejects.toMatchObject({ status: 404 });
+    await submitCount({ ...scan, request: randomUUID(), quantity: 2 }, staff);
+    await submitCount({ ...scan, request: randomUUID(), quantity: 3, shelf: "B" }, staff);
+    await withDatabaseTransaction(() => importCountReference(warehouse, "edit.csv", [
+        { row: 2, code: product.sku, shelf: "", quantity: 5 },
+    ]));
+    await correctCount(cmd, admin);
+    await expect(correctCount({ ...cmd, quantity: 1 }, admin)).rejects.toMatchObject({ status: 409 });
+    await submitCount(scan, staff);
+    const day = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" });
+    const entries = await countReport(warehouse, day);
+    expect(entries).toHaveLength(3);
+    const edited = entries.find(e => e.request_id === scan.request)!;
+    expect(edited).toMatchObject({ quantity: 4.125, editable: true, counter_name: "Counter" });
+    expect(productTotals(await productComparison(warehouse, product.product_id)).counted).toBe(9.125);
+    await correctCount({ ...cmd, version: edited.edit_version, quantity: 0 }, admin);
+    const report = await dailyComparison(warehouse, day, await countReport(warehouse, day));
+    expect(report.totals[0]).toMatchObject({ expected: 5, counted: 5 });
+    expect(report.entries.find(e => e.request_id === scan.request)?.quantity).toBe(0);
+    const history = await query("select cells from storage_rows join storage_tabs using(tab_id) where name='StockCountCorrections/wh-edit' order by row_no");
+    expect(history.map(r => r.cells.slice(1, 4))).toEqual([[4.125, 7, admin.id], [0, 4.125, admin.id]]);
+    await query("update stock_count_rounds set closed_at=now() where warehouse_id=$1", [warehouse]);
+    await expect(correctCount({ ...cmd, version: report.entries.find(e => e.request_id === scan.request)!.edit_version }, admin))
+        .rejects.toThrow("รอบนี้จบแล้ว");
 });
 
 test("an ambiguous file barcode is stored without double-counting daily totals", async () => {

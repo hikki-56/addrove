@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import { CountProblem } from "./count-problem";
 import type { CountReferenceFile, CountReferenceRow, ProductComparison, DailyCountReport } from "@/types/count-round";
 import { z } from "zod";
+import { correctionJoin } from "./count-correction.service";
 
 const field = z.string().trim().min(1).max(200);
 const optionalCode = z.string().trim().max(200).optional().transform(value => value || undefined);
@@ -112,8 +113,8 @@ export async function productComparison(warehouse: string, product: string): Pro
       where i.tab_id=$1
       group by i.cells->>1
     ),
-    counted as (select e.shelf_code, sum(e.entered_qty) counted_qty from stock_count_entries e
-      join stock_count_rounds r using(round_id) where r.warehouse_id=$3 and e.product_id=$2
+    counted as (select e.shelf_code, sum(coalesce(correction.quantity,e.entered_qty)) counted_qty from stock_count_entries e
+      join stock_count_rounds r using(round_id) ${correctionJoin("$3")} where r.warehouse_id=$3 and e.product_id=$2
       and (r.closed_at is null
         or e.counted_at >= (date_trunc('day', now() at time zone 'Asia/Bangkok') at time zone 'Asia/Bangkok'))
       group by e.shelf_code)
@@ -184,9 +185,10 @@ export async function dailyComparison(warehouse: string, date: string, entries: 
     left join products p on p.product_id = m.product_id
     order by coalesce(p.sku, f.code)`, [reference.id]);
   const countedRows = await query<{ product_id: string; sku: string; product_name: string; base_unit: string; quantity: number }>(`
-    select e.product_id, e.sku, e.product_name, e.base_unit, e.entered_qty as quantity
+    select e.product_id, e.sku, e.product_name, e.base_unit, coalesce(correction.quantity,e.entered_qty) as quantity
     from stock_count_entries e
     join stock_count_rounds r using(round_id)
+    ${correctionJoin("$1")}
     where r.warehouse_id=$1 and (
       (e.counted_at >= ($2::date::timestamp at time zone 'Asia/Bangkok')
         and e.counted_at < (($2::date + 1)::timestamp at time zone 'Asia/Bangkok'))

@@ -9,7 +9,8 @@ import { downloadCounts, errorText, getCount } from "@/app/(dashboard)/stock-cou
 import { SolarClipboardList, SolarMagnifier, SolarRefresh } from "@/components/icons";
 import { M3Empty, M3ErrorBanner, M3ErrorState, M3Field, M3Skeleton, M3StatTile, m3Cls } from "@/components/ui/m3";
 
-type Props = { warehouse: string; warehouseName: string; selector?: ReactNode };
+type EditHandler = (entry: CountReportEntry) => void;
+type Props = { version: number; onEdit?: EditHandler; warehouse: string; warehouseName: string; selector?: ReactNode };
 type Total = DailyCountReport["totals"][number];
 type Tab = "cmp" | "ent";
 type Filter = "all" | CountComparisonKind;
@@ -50,10 +51,10 @@ function CompareChip({ expected, counted }: { expected: number | null; counted: 
   return <span className={`m3-label tabular-nums ${KIND_LABEL[countComparisonKind(expected, counted)]}`}>{countComparisonLabel(expected, counted)}</span>;
 }
 
-export default function RoundWorkspace({ warehouse, warehouseName, selector }: Props) {
+export default function RoundWorkspace({ warehouse, warehouseName, selector, onEdit, version: updateVersion }: Props) {
   const [date, setDate] = useState(() => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" }));
   // ผลที่โหลดมาผูกกับวันที่ที่ขอ — เปลี่ยนวันที่แล้วจะไม่เห็นผลของวันก่อนหน้า (เหมือน remount ด้วย key เดิม)
-  const [loaded, setLoaded] = useState<{ date: string; data: DailyCountReport }>();
+  const [loaded, setLoaded] = useState<{ date: string; version: number; data: DailyCountReport }>();
   const report = loaded?.date === date ? loaded.data : undefined;
   const entries = report?.entries;
   const [error, setError] = useState("");
@@ -67,9 +68,9 @@ export default function RoundWorkspace({ warehouse, warehouseName, selector }: P
     const current = ++version.current;
     try {
       const data = await getCount<DailyCountReport>({ warehouse, date, comparison: "1" });
-      if (current === version.current) { setLoaded({ date, data }); setError(""); }
+      if (current === version.current) { setLoaded({ date, version: updateVersion, data }); setError(""); }
     } catch (e) { if (current === version.current) setError(errorText(e)); }
-  }, [warehouse, date]);
+  }, [warehouse, date, updateVersion]);
   usePollingWhenVisible(refresh, 5000);
 
   async function download() {
@@ -119,7 +120,7 @@ export default function RoundWorkspace({ warehouse, warehouseName, selector }: P
         </M3Field>
         <div className="flex items-center gap-2 lg:ml-auto">
           <button type="button" className="m3-btn m3-btn-outline size-12 shrink-0 p-0" onClick={refresh} aria-label="โหลดล่าสุด"><SolarRefresh size={20} /></button>
-          <button type="button" className="m3-btn m3-btn-dark h-12 px-4 disabled:opacity-48" disabled={(!entries?.length && !report?.reference) || exporting} onClick={download}>ดาวน์โหลด Excel</button>
+          <button type="button" className="m3-btn m3-btn-dark h-12 px-4 disabled:opacity-48" disabled={loaded?.version !== updateVersion || (!entries?.length && !report?.reference) || exporting} onClick={download}>ดาวน์โหลด Excel</button>
         </div>
       </div>
     </div>
@@ -210,8 +211,8 @@ export default function RoundWorkspace({ warehouse, warehouseName, selector }: P
             : shownEntries.length === 0
               ? <div className="p-4 pt-0 sm:p-6 sm:pt-0"><NoResult q={q} onClear={() => setQuery("")} /></div>
               : <>
-                <EntriesTable rows={shownEntries} q={q} />
-                <EntriesList rows={shownEntries} q={q} />
+                <EntriesTable rows={shownEntries} q={q} onEdit={onEdit} />
+                <EntriesList rows={shownEntries} q={q} onEdit={onEdit} />
               </>}
         </>)}
     </section>
@@ -274,7 +275,12 @@ function CompareList({ rows, barcodes, q }: { rows: Total[]; barcodes: Map<strin
   })}</ul>;
 }
 
-function EntriesTable({ rows, q }: { rows: CountReportEntry[]; q: string }) {
+function EditButton({ row, onEdit }: { row: CountReportEntry; onEdit?: EditHandler }) {
+  if (!row.editable || !onEdit) return null;
+  return <button type="button" className="m3-btn m3-btn-outline min-h-10" onClick={() => onEdit(row)}>แก้จำนวน</button>;
+}
+
+function EntriesTable({ rows, q, onEdit }: { rows: CountReportEntry[]; q: string; onEdit?: EditHandler }) {
   return <div className="hidden overflow-x-auto md:block">
     <table aria-label="รายการตรวจนับ" className="m3-table text-sm">
       <thead><tr><th>เวลาบันทึก</th><th>ตำแหน่ง</th><th>รหัสสินค้า</th><th>ชื่อสินค้า</th><th>เลขบาร์โค้ด</th><th className="m3-num">จำนวนที่นับได้</th><th>หน่วย</th><th>ผู้ตรวจนับ</th></tr></thead>
@@ -284,7 +290,7 @@ function EntriesTable({ rows, q }: { rows: CountReportEntry[]; q: string }) {
         <td className="tabular-nums"><Hl text={row.sku} q={q} /></td>
         <td className="!whitespace-normal"><div className="line-clamp-1 max-w-[300px]"><Hl text={row.product_name} q={q} /></div></td>
         <td className="tabular-nums text-m3-grey-600"><Hl text={row.barcode ?? ""} q={q} barcode /></td>
-        <td className="m3-num font-bold tabular-nums">{num(row.quantity)}</td>
+        <td className="m3-num font-bold tabular-nums"><EditButton row={row} onEdit={onEdit} /> {num(row.quantity)}</td>
         <td className="text-m3-grey-600">{row.base_unit}</td>
         <td><Hl text={row.counter_name} q={q} /></td>
       </tr>)}</tbody>
@@ -292,7 +298,7 @@ function EntriesTable({ rows, q }: { rows: CountReportEntry[]; q: string }) {
   </div>;
 }
 
-function EntriesList({ rows, q }: { rows: CountReportEntry[]; q: string }) {
+function EntriesList({ rows, q, onEdit }: { rows: CountReportEntry[]; q: string; onEdit?: EditHandler }) {
   return <ul className={`md:hidden ${LIST}`}>{rows.map(row => <li key={row.request_id} className="flex items-start gap-3 px-4 py-3.5">
     <div className="min-w-0 flex-1">
       <div className="line-clamp-2 text-sm font-bold text-m3-grey-800"><Hl text={row.product_name} q={q} /></div>
@@ -306,6 +312,7 @@ function EntriesList({ rows, q }: { rows: CountReportEntry[]; q: string }) {
     <div className="shrink-0 text-right tabular-nums">
       <span className="font-m3-disp text-xl font-bold text-m3-grey-800">{num(row.quantity)}</span>
       <span className="ml-1 text-xs text-m3-grey-500">{row.base_unit}</span>
+      <div><EditButton row={row} onEdit={onEdit} /></div>
     </div>
   </li>)}</ul>;
 }

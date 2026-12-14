@@ -18,6 +18,8 @@ export interface CountEntry extends CountProduct {
 }
 
 export interface CountReportEntry extends CountEntry {
+  edit_version: number;
+  editable: boolean;
   barcode: string | null;
 }
 
@@ -34,6 +36,7 @@ export interface DailyCountReport {
 }
 
 export interface LiveCountRow extends CountProduct {
+  entries: CountReportEntry[];
   counter_name: string;
   warehouse_name: string;
   warehouse_id: string;
