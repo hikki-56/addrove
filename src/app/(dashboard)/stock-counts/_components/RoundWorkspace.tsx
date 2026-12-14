@@ -9,8 +9,9 @@ import { downloadCounts, errorText, getCount } from "@/app/(dashboard)/stock-cou
 import { SolarClipboardList, SolarMagnifier, SolarRefresh } from "@/components/icons";
 import { M3Empty, M3ErrorBanner, M3ErrorState, M3Field, M3Skeleton, M3StatTile, m3Cls } from "@/components/ui/m3";
 
-type EditHandler = (entry: CountReportEntry) => void;
-type Props = { version: number; onEdit?: EditHandler; warehouse: string; warehouseName: string; selector?: ReactNode };
+import { CountActions, type EntryHandler } from "./EditCountDialog";
+
+type Props = { version: number; onEdit?: EntryHandler; warehouse: string; warehouseName: string; selector?: ReactNode };
 type Total = DailyCountReport["totals"][number];
 type Tab = "cmp" | "ent";
 type Filter = "all" | CountComparisonKind;
@@ -193,8 +194,8 @@ export default function RoundWorkspace({ warehouse, warehouseName, selector, onE
           {shownTotals.length === 0
             ? <div className="p-4 pt-0 sm:p-6 sm:pt-0"><NoResult q={q} onClear={() => { setQuery(""); setFilter("all"); }} /></div>
             : <>
-              <CompareTable rows={shownTotals} barcodes={barcodes} q={q} />
-              <CompareList rows={shownTotals} barcodes={barcodes} q={q} />
+              <CompareTable rows={shownTotals} barcodes={barcodes} q={q} onEdit={onEdit} />
+              <CompareList rows={shownTotals} barcodes={barcodes} q={q} onEdit={onEdit} />
             </>}
         </>
         : <div className="p-4 sm:p-6"><M3Empty title="ยังไม่มีไฟล์เทียบยอดสำหรับโกดังนี้ · นำเข้าไฟล์เพื่อดูผลเทียบยอด" icon={<SolarClipboardList size={36} />} /></div>)
@@ -233,10 +234,10 @@ function NoResult({ q, onClear }: { q: string; onClear: () => void }) {
   </M3Empty>;
 }
 
-function CompareTable({ rows, barcodes, q }: { rows: Total[]; barcodes: Map<string, string>; q: string }) {
+function CompareTable({ rows, barcodes, q, onEdit }: { rows: Total[]; barcodes: Map<string, string>; q: string; onEdit?: EntryHandler }) {
   return <div className="hidden overflow-x-auto md:block">
     <table aria-label="เทียบยอดกับไฟล์" className="m3-table text-sm">
-      <thead><tr><th>รหัสสินค้า</th><th>ชื่อสินค้า</th><th className="m3-num">ในไฟล์</th><th className="m3-num">นับแล้ว</th><th>หน่วย</th><th>ผลเทียบยอด</th></tr></thead>
+      <thead><tr><th>รหัสสินค้า</th><th>ชื่อสินค้า</th><th className="m3-num">ในไฟล์</th><th className="m3-num">นับแล้ว</th><th>หน่วย</th><th>ผลเทียบยอด</th>{onEdit && <th>จัดการ</th>}</tr></thead>
       <tbody>{rows.map(row => {
         const kind = countComparisonKind(row.expected, row.counted);
         const barcode = barcodes.get(row.product_id);
@@ -250,13 +251,14 @@ function CompareTable({ rows, barcodes, q }: { rows: Total[]; barcodes: Map<stri
           <td className={`m3-num font-bold tabular-nums ${kind === "short" ? "text-m3-error-dark" : kind === "over" ? "text-m3-warning-dark" : ""}`}>{num(row.counted)}</td>
           <td className="text-m3-grey-600">{row.base_unit || "—"}</td>
           <td><CompareChip expected={row.expected} counted={row.counted} /></td>
+          {onEdit && <td><CountActions entries={row.editableEntries} onEdit={onEdit} /></td>}
         </tr>;
       })}</tbody>
     </table>
   </div>;
 }
 
-function CompareList({ rows, barcodes, q }: { rows: Total[]; barcodes: Map<string, string>; q: string }) {
+function CompareList({ rows, barcodes, q, onEdit }: { rows: Total[]; barcodes: Map<string, string>; q: string; onEdit?: EntryHandler }) {
   return <ul className={`md:hidden ${LIST}`}>{rows.map(row => {
     const barcode = barcodes.get(row.product_id);
     return <li key={row.product_id} className="space-y-2 px-4 py-3.5">
@@ -271,16 +273,12 @@ function CompareList({ rows, barcodes, q }: { rows: Total[]; barcodes: Map<strin
         <span>ในไฟล์ <b className="font-bold tabular-nums text-m3-grey-800">{num(row.expected)}</b></span>
         <span>นับแล้ว <b className="font-bold tabular-nums text-m3-grey-800">{num(row.counted)}</b> {row.base_unit}</span>
       </div>
+      <CountActions entries={row.editableEntries} onEdit={onEdit} />
     </li>;
   })}</ul>;
 }
 
-function EditButton({ row, onEdit }: { row: CountReportEntry; onEdit?: EditHandler }) {
-  if (!row.editable || !onEdit) return null;
-  return <button type="button" className="m3-btn m3-btn-outline min-h-10" onClick={() => onEdit(row)}>แก้จำนวน</button>;
-}
-
-function EntriesTable({ rows, q, onEdit }: { rows: CountReportEntry[]; q: string; onEdit?: EditHandler }) {
+function EntriesTable({ rows, q, onEdit }: { rows: CountReportEntry[]; q: string; onEdit?: EntryHandler }) {
   return <div className="hidden overflow-x-auto md:block">
     <table aria-label="รายการตรวจนับ" className="m3-table text-sm">
       <thead><tr><th>เวลาบันทึก</th><th>ตำแหน่ง</th><th>รหัสสินค้า</th><th>ชื่อสินค้า</th><th>เลขบาร์โค้ด</th><th className="m3-num">จำนวนที่นับได้</th><th>หน่วย</th><th>ผู้ตรวจนับ</th></tr></thead>
@@ -290,7 +288,7 @@ function EntriesTable({ rows, q, onEdit }: { rows: CountReportEntry[]; q: string
         <td className="tabular-nums"><Hl text={row.sku} q={q} /></td>
         <td className="!whitespace-normal"><div className="line-clamp-1 max-w-[300px]"><Hl text={row.product_name} q={q} /></div></td>
         <td className="tabular-nums text-m3-grey-600"><Hl text={row.barcode ?? ""} q={q} barcode /></td>
-        <td className="m3-num font-bold tabular-nums"><EditButton row={row} onEdit={onEdit} /> {num(row.quantity)}</td>
+        <td className="m3-num font-bold tabular-nums">{row.editable && <CountActions entries={[row]} onEdit={onEdit} />} {num(row.quantity)}</td>
         <td className="text-m3-grey-600">{row.base_unit}</td>
         <td><Hl text={row.counter_name} q={q} /></td>
       </tr>)}</tbody>
@@ -298,8 +296,8 @@ function EntriesTable({ rows, q, onEdit }: { rows: CountReportEntry[]; q: string
   </div>;
 }
 
-function EntriesList({ rows, q, onEdit }: { rows: CountReportEntry[]; q: string; onEdit?: EditHandler }) {
-  return <ul className={`md:hidden ${LIST}`}>{rows.map(row => <li key={row.request_id} className="flex items-start gap-3 px-4 py-3.5">
+function EntriesList({ rows, q, onEdit }: { rows: CountReportEntry[]; q: string; onEdit?: EntryHandler }) {
+  return <ul className={`md:hidden ${LIST}`}>{rows.map(row => <li key={row.request_id} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 px-4 py-3.5">
     <div className="min-w-0 flex-1">
       <div className="line-clamp-2 text-sm font-bold text-m3-grey-800"><Hl text={row.product_name} q={q} /></div>
       <div className="mt-0.5 break-all text-xs tabular-nums text-m3-grey-500"><Hl text={row.sku} q={q} />{row.barcode && <> · <Hl text={row.barcode} q={q} barcode /></>}</div>
@@ -312,8 +310,8 @@ function EntriesList({ rows, q, onEdit }: { rows: CountReportEntry[]; q: string;
     <div className="shrink-0 text-right tabular-nums">
       <span className="font-m3-disp text-xl font-bold text-m3-grey-800">{num(row.quantity)}</span>
       <span className="ml-1 text-xs text-m3-grey-500">{row.base_unit}</span>
-      <div><EditButton row={row} onEdit={onEdit} /></div>
     </div>
+    {row.editable && <div className="col-span-full"><CountActions entries={[row]} onEdit={onEdit} /></div>}
   </li>)}</ul>;
 }
 

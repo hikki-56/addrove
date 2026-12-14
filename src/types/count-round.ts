@@ -32,7 +32,7 @@ export interface ProductComparison {
 export interface DailyCountReport {
   entries: CountReportEntry[];
   reference: CountReferenceFile | null;
-  totals: (CountProduct & { expected: number | null; counted: number | null })[];
+  totals: (CountProduct & { expected: number | null; counted: number | null; editableEntries?: CountReportEntry[] })[];
 }
 
 export interface LiveCountRow extends CountProduct {

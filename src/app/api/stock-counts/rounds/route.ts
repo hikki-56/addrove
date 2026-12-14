@@ -84,7 +84,7 @@ export function GET(req: NextRequest) {
 export const POST = withMaintenanceGuard((req: NextRequest) =>
   handle(req, async (actor, reviewer, canEdit) => {
     const body = await req.json();
-    if (body?.action === "correct") {
+    if (body?.action === "correct" || body?.action === "delete") {
       if (!canEdit) throw new ForbiddenError();
       return correctCount(correctionCommand.parse(body), actor);
     }

@@ -205,6 +205,16 @@ test("a later upload still compares against earlier scans in the open round on a
 
     const live = await productComparison(warehouse, product.product_id);
     expect(productTotals(live)).toEqual({ expected: 7, counted: 3 });
+
+    const scans = todayReport.totals[0].editableEntries!;
+    expect(scans).toEqual(ydayReport.entries);
+    const removal = { action: "delete" as const, warehouse, request: scans[0].request_id, version: scans[0].edit_version };
+    await correctCount(removal, actor);
+    expect(await countReport(warehouse, yday)).toHaveLength(0);
+    const after = await dailyComparison(warehouse, bangkok, []);
+    expect(after.totals[0]).toMatchObject({ expected: 7, counted: null });
+    expect(after.totals[0].editableEntries).toBeUndefined();
+    expect(productTotals(await productComparison(warehouse, product.product_id))).toEqual({ expected: 7, counted: null });
 });
 
 test("a reference file code that is a product barcode is compared as that product", async () => {
@@ -296,7 +306,22 @@ test("admin corrections replace one scan only and preserve retries, conflicts an
     expect(report.entries.find(e => e.request_id === scan.request)?.quantity).toBe(0);
     const history = await query("select cells from storage_rows join storage_tabs using(tab_id) where name='StockCountCorrections/wh-edit' order by row_no");
     expect(history.map(r => r.cells.slice(1, 4))).toEqual([[4.125, 7, admin.id], [0, 4.125, admin.id]]);
+    const other = report.entries.find(e => e.shelf_code === "B")!;
+    const removal = correctionCommand.parse({ action: "delete", warehouse, request: other.request_id, version: other.edit_version });
+    await expect(correctCount(removal, staff)).rejects.toMatchObject({ status: 403 });
+    await expect(correctCount({ ...removal, warehouse: "wh-other" }, admin)).rejects.toMatchObject({ status: 404 });
+    await expect(correctCount({ ...removal, request: scan.request }, admin)).rejects.toMatchObject({ status: 409 });
+    await expect(correctCount(removal, admin)).resolves.toEqual({ deleted: true });
+    await expect(correctCount(removal, admin)).rejects.toMatchObject({ status: 409 });
+    await submitCount({ ...scan, request: other.request_id, shelf: "B", quantity: 3 }, staff);
+    const kept = await countReport(warehouse, day);
+    expect(kept.map(e => e.quantity).sort()).toEqual([0, 2]);
+    expect((await dailyComparison(warehouse, day, kept)).totals[0].counted).toBe(2);
+    expect(productTotals(await productComparison(warehouse, product.product_id)).counted).toBe(2);
+    const [deleted] = await query("select cells from storage_rows join storage_tabs using(tab_id) where name='StockCountCorrections/wh-edit' order by row_no desc limit 1");
+    expect(deleted.cells).toEqual([other.request_id, 0, 3, admin.id, admin.username, expect.any(String), "delete"]);
     await query("update stock_count_rounds set closed_at=now() where warehouse_id=$1", [warehouse]);
+    await expect(correctCount({ ...removal, request: scan.request }, admin)).rejects.toThrow("รอบนี้จบแล้ว");
     await expect(correctCount({ ...cmd, version: report.entries.find(e => e.request_id === scan.request)!.edit_version }, admin))
         .rejects.toThrow("รอบนี้จบแล้ว");
 });

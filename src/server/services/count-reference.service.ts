@@ -115,6 +115,7 @@ export async function productComparison(warehouse: string, product: string): Pro
     ),
     counted as (select e.shelf_code, sum(coalesce(correction.quantity,e.entered_qty)) counted_qty from stock_count_entries e
       join stock_count_rounds r using(round_id) ${correctionJoin("$3")} where r.warehouse_id=$3 and e.product_id=$2
+      and correction.deleted is not true
       and (r.closed_at is null
         or e.counted_at >= (date_trunc('day', now() at time zone 'Asia/Bangkok') at time zone 'Asia/Bangkok'))
       group by e.shelf_code)
@@ -133,7 +134,8 @@ async function referenceForComparison(warehouse: string, date: string) {
       or exists (
         select 1 from stock_count_entries e
         join stock_count_rounds r using(round_id)
-        where r.warehouse_id=$1 and r.closed_at is null
+        ${correctionJoin("$1")}
+        where r.warehouse_id=$1 and r.closed_at is null and correction.deleted is not true
           and e.counted_at >= ($2::date::timestamp at time zone 'Asia/Bangkok')
           and e.counted_at < (($2::date + 1)::timestamp at time zone 'Asia/Bangkok')
       )
@@ -184,27 +186,27 @@ export async function dailyComparison(warehouse: string, date: string, entries: 
     left join matched m on m.id = f.id
     left join products p on p.product_id = m.product_id
     order by coalesce(p.sku, f.code)`, [reference.id]);
-  const countedRows = await query<{ product_id: string; sku: string; product_name: string; base_unit: string; quantity: number }>(`
-    select e.product_id, e.sku, e.product_name, e.base_unit, coalesce(correction.quantity,e.entered_qty) as quantity
-    from stock_count_entries e
-    join stock_count_rounds r using(round_id)
-    ${correctionJoin("$1")}
-    where r.warehouse_id=$1 and (
-      (e.counted_at >= ($2::date::timestamp at time zone 'Asia/Bangkok')
-        and e.counted_at < (($2::date + 1)::timestamp at time zone 'Asia/Bangkok'))
-      or (
-        r.closed_at is null
-        and (
-          $2::date = (now() at time zone 'Asia/Bangkok')::date
-          or exists (
-            select 1 from stock_count_entries e2
-            where e2.round_id = r.round_id
-              and e2.counted_at >= ($2::date::timestamp at time zone 'Asia/Bangkok')
-              and e2.counted_at < (($2::date + 1)::timestamp at time zone 'Asia/Bangkok')
-          )
-        )
-      )
-    )`, [warehouse, date]);
+  // Open rounds can span several days. Offer the exact scans that make up the displayed total.
+  const countedRows = await query<DailyCountReport["entries"][number]>(`
+    with scans as (
+      select e.round_id, e.request_id, e.product_id, e.sku, e.product_name, e.base_unit, e.shelf_code,
+        e.counter_name, e.counted_at, p.barcode, r.closed_at is null as editable,
+        coalesce(correction.quantity,e.entered_qty) as quantity, coalesce(correction.version,0) as edit_version,
+        (e.counted_at at time zone 'Asia/Bangkok')::date = $2::date as on_day
+      from stock_count_entries e
+      join stock_count_rounds r using(round_id)
+      join products p on p.product_id=e.product_id
+      ${correctionJoin("$1")}
+      where r.warehouse_id=$1 and correction.deleted is not true
+        and (r.closed_at is null or (e.counted_at at time zone 'Asia/Bangkok')::date = $2::date)
+    )
+    select request_id, product_id, sku, product_name, base_unit, shelf_code, counter_name, counted_at,
+      barcode, editable, quantity, edit_version from scans
+    where on_day or (editable and (
+      $2::date = (now() at time zone 'Asia/Bangkok')::date
+      or round_id in (select round_id from scans where on_day)
+    ))
+    order by counted_at desc, request_id`, [warehouse, date]);
   const totals = new Map<string, DailyCountReport["totals"][number]>();
   for (const row of expected) {
     const existing = totals.get(row.product_id);
@@ -215,8 +217,9 @@ export async function dailyComparison(warehouse: string, date: string, entries: 
     }
   }
   for (const row of countedRows) {
-    const total = totals.get(row.product_id) ?? { product_id: row.product_id, sku: row.sku, product_name: row.product_name,
+    const total: DailyCountReport["totals"][number] = totals.get(row.product_id) ?? { product_id: row.product_id, sku: row.sku, product_name: row.product_name,
       base_unit: row.base_unit, expected: null, counted: null };
+    if (row.editable) (total.editableEntries ??= []).push(row);
     total.counted = Math.round(((total.counted ?? 0) + row.quantity) * 1000) / 1000;
     totals.set(row.product_id, total);
   }

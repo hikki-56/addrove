@@ -52,7 +52,8 @@ export default function StockCountWorkspace() {
     {access?.canManageCounts && <AdminCountPanel onEdit={access.canEdit ? setEditing : undefined} warehouses={access.warehouses} version={version} onImported={() => setVersion(n => n + 1)} />}
     {access && selected && (access.reviewer
       ? <RoundWorkspace key={warehouse} version={version}
-          onEdit={access.canEdit ? entry => setEditing({ warehouse, warehouseName: selected.warehouse_name, entries: [entry] }) : undefined} warehouse={warehouse} warehouseName={selected.warehouse_name} selector={warehouseField} />
+          onEdit={access.canEdit ? (entries, action) => setEditing({ warehouse, warehouseName: selected.warehouse_name, entries, action }) : undefined}
+          warehouse={warehouse} warehouseName={selected.warehouse_name} selector={warehouseField} />
       : <>
         <div className="w-full lg:w-72">{warehouseField}</div>
         <CountScanner key={warehouse} warehouse={warehouse} />

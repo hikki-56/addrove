@@ -4,7 +4,7 @@ import { getWarehouseName } from "@/lib/warehouse-utils";
 import { M3Empty, M3ErrorBanner, M3ErrorState, M3Skeleton } from "@/components/ui/m3";
 import type { DailyCountReport, LiveCountRow } from "@/types/count-round";
 import { dateLabel, errorText, getCount } from "@/app/(dashboard)/stock-counts/_lib/count-client";
-import type { EditTarget } from "./EditCountDialog";
+import { CountActions, type EditTarget } from "./EditCountDialog";
 import ReferenceUpload from "./ReferenceUpload";
 
 const slots = ["wh-01", "wh-02", "wh-03", "wh-04", "wh-05", "wh-06"];
@@ -100,10 +100,8 @@ export default function AdminCountPanel({ warehouses, onImported, version, onEdi
               <td className="!whitespace-normal"><span className="font-semibold tabular-nums">{row.sku}</span> · {row.product_name}</td>
               <td className="tabular-nums">{row.expected ?? "—"}</td>
               <td className="font-bold tabular-nums">{row.counted} {row.base_unit}
-                {onEdit && row.entries.length > 0 && <button type="button" className="m3-btn m3-btn-outline ml-2 min-h-10"
-                  onClick={() => onEdit({ warehouse: row.warehouse_id, warehouseName: row.warehouse_name, entries: row.entries })}>
-                  แก้จำนวน
-                </button>}
+                {onEdit && <div className="mt-1"><CountActions entries={row.entries} onEdit={(entries, action) =>
+                  onEdit({ warehouse: row.warehouse_id, warehouseName: row.warehouse_name, entries, action })} /></div>}
               </td>
               <td><span className={`m3-label tabular-nums ${tone}`}>{status}</span></td>
               <td className="text-m3-grey-600">{row.counter_name} · {dateLabel(row.counted_at)}</td>

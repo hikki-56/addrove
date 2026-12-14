@@ -51,7 +51,7 @@ export function countReport(warehouse: string, date: string) {
     from stock_count_entries e join stock_count_rounds r using(round_id)
     join products p on p.product_id=e.product_id
     ${correctionJoin("$1")}
-    where r.warehouse_id=$1 and e.counted_at >= ($2::date::timestamp at time zone 'Asia/Bangkok')
+    where r.warehouse_id=$1 and correction.deleted is not true and e.counted_at >= ($2::date::timestamp at time zone 'Asia/Bangkok')
       and e.counted_at < (($2::date + 1)::timestamp at time zone 'Asia/Bangkok')
     order by e.counted_at desc, e.request_id`, [warehouse, date]);
 }
