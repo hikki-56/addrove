@@ -5,6 +5,7 @@ import { SolarBuildings } from "@/components/icons";
 import { M3Empty, M3ErrorState, M3Field, M3Loading, m3Cls } from "@/components/ui/m3";
 import { errorText, getCount } from "@/app/(dashboard)/stock-counts/_lib/count-client";
 import EditCountDialog, { type EditTarget } from "./EditCountDialog";
+import EditReferenceDialog, { type ReferenceTarget } from "./EditReferenceDialog";
 import AdminCountPanel from "./AdminCountPanel";
 import CountScanner from "./CountScanner";
 import RoundWorkspace from "./RoundWorkspace";
@@ -32,6 +33,8 @@ export default function StockCountWorkspace() {
     return () => controller.abort();
   }, [attempt]);
   const [editing, setEditing] = useState<EditTarget>();
+  const [referenceTarget, setReferenceTarget] = useState<ReferenceTarget>();
+  const onReference = access?.canEdit ? setReferenceTarget : undefined;
   const [version, setVersion] = useState(0);
   const selected = access?.warehouses.find(w => w.warehouse_id === warehouse);
   const warehouseField = access && selected && <M3Field label="โกดังที่ตรวจนับ" className="w-full">
@@ -49,9 +52,9 @@ export default function StockCountWorkspace() {
     {access && !selected && <div className="m3-card p-4 sm:p-6">
       <M3Empty title="ไม่มีโกดังที่ได้รับสิทธิ์ตรวจนับ" icon={<SolarBuildings size={36} />} />
     </div>}
-    {access?.canManageCounts && <AdminCountPanel onEdit={access.canEdit ? setEditing : undefined} warehouses={access.warehouses} version={version} onImported={() => setVersion(n => n + 1)} />}
+    {access?.canManageCounts && <AdminCountPanel onReference={onReference} onEdit={access.canEdit ? setEditing : undefined} warehouses={access.warehouses} version={version} onImported={() => setVersion(n => n + 1)} />}
     {access && selected && (access.reviewer
-      ? <RoundWorkspace key={warehouse} version={version}
+      ? <RoundWorkspace onReference={onReference} key={warehouse} version={version}
           onEdit={access.canEdit ? (entries, action) => setEditing({ warehouse, warehouseName: selected.warehouse_name, entries, action }) : undefined}
           warehouse={warehouse} warehouseName={selected.warehouse_name} selector={warehouseField} />
       : <>
@@ -59,6 +62,8 @@ export default function StockCountWorkspace() {
         <CountScanner key={warehouse} warehouse={warehouse} />
         <div aria-hidden="true" className="h-[calc(5.25rem+env(safe-area-inset-bottom,0px))] lg:hidden" />
       </>)}
+    {referenceTarget && <EditReferenceDialog {...referenceTarget} onCancel={() => setReferenceTarget(undefined)}
+      onSaved={() => { setReferenceTarget(undefined); setVersion(n => n + 1); }} />}
     {editing && <EditCountDialog target={editing} onClose={() => {
       setEditing(undefined);
       setVersion(n => n + 1);

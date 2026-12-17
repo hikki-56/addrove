@@ -11,7 +11,9 @@ import { M3Empty, M3ErrorBanner, M3ErrorState, M3Field, M3Skeleton, M3StatTile, 
 
 import { CountActions, type EntryHandler } from "./EditCountDialog";
 
-type Props = { version: number; onEdit?: EntryHandler; warehouse: string; warehouseName: string; selector?: ReactNode };
+import type { ReferenceHandler } from "./EditReferenceDialog";
+
+type Props = { onReference?: ReferenceHandler; version: number; onEdit?: EntryHandler; warehouse: string; warehouseName: string; selector?: ReactNode };
 type Total = DailyCountReport["totals"][number];
 type Tab = "cmp" | "ent";
 type Filter = "all" | CountComparisonKind;
@@ -52,7 +54,7 @@ function CompareChip({ expected, counted }: { expected: number | null; counted: 
   return <span className={`m3-label tabular-nums ${KIND_LABEL[countComparisonKind(expected, counted)]}`}>{countComparisonLabel(expected, counted)}</span>;
 }
 
-export default function RoundWorkspace({ warehouse, warehouseName, selector, onEdit, version: updateVersion }: Props) {
+export default function RoundWorkspace({ warehouse, warehouseName, selector, onEdit, onReference, version: updateVersion }: Props) {
   const [date, setDate] = useState(() => new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" }));
   // ผลที่โหลดมาผูกกับวันที่ที่ขอ — เปลี่ยนวันที่แล้วจะไม่เห็นผลของวันก่อนหน้า (เหมือน remount ด้วย key เดิม)
   const [loaded, setLoaded] = useState<{ date: string; version: number; data: DailyCountReport }>();
@@ -108,6 +110,9 @@ export default function RoundWorkspace({ warehouse, warehouseName, selector, onE
 
   const loading = !report && !error;
   const ready = !!report;
+  const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" });
+  const editFile = onReference && date === today
+    ? (product: string) => onReference({ warehouse, warehouseName, product }) : undefined;
   const hasFile = !!report?.reference;
   const reference = report?.reference;
 
@@ -194,8 +199,8 @@ export default function RoundWorkspace({ warehouse, warehouseName, selector, onE
           {shownTotals.length === 0
             ? <div className="p-4 pt-0 sm:p-6 sm:pt-0"><NoResult q={q} onClear={() => { setQuery(""); setFilter("all"); }} /></div>
             : <>
-              <CompareTable rows={shownTotals} barcodes={barcodes} q={q} onEdit={onEdit} />
-              <CompareList rows={shownTotals} barcodes={barcodes} q={q} onEdit={onEdit} />
+              <CompareTable rows={shownTotals} barcodes={barcodes} q={q} onEdit={onEdit} editFile={editFile} />
+              <CompareList rows={shownTotals} barcodes={barcodes} q={q} onEdit={onEdit} editFile={editFile} />
             </>}
         </>
         : <div className="p-4 sm:p-6"><M3Empty title="ยังไม่มีไฟล์เทียบยอดสำหรับโกดังนี้ · นำเข้าไฟล์เพื่อดูผลเทียบยอด" icon={<SolarClipboardList size={36} />} /></div>)
@@ -234,7 +239,17 @@ function NoResult({ q, onClear }: { q: string; onClear: () => void }) {
   </M3Empty>;
 }
 
-function CompareTable({ rows, barcodes, q, onEdit }: { rows: Total[]; barcodes: Map<string, string>; q: string; onEdit?: EntryHandler }) {
+type ComparisonProps = {
+  rows: Total[]; barcodes: Map<string, string>; q: string; onEdit?: EntryHandler; editFile?: (product: string) => void;
+};
+
+function ReferenceAction({ row, editFile }: { row: Total; editFile: ComparisonProps["editFile"] }) {
+  if (!editFile || row.expected === null) return null;
+  return <button type="button" className="m3-btn m3-btn-outline m3-btn-sm min-h-9"
+    onClick={() => editFile(row.product_id)}>แก้ยอดในไฟล์</button>;
+}
+
+function CompareTable({ rows, barcodes, q, onEdit, editFile }: ComparisonProps) {
   return <div className="hidden overflow-x-auto md:block">
     <table aria-label="เทียบยอดกับไฟล์" className="m3-table text-sm">
       <thead><tr><th>รหัสสินค้า</th><th>ชื่อสินค้า</th><th className="m3-num">ในไฟล์</th><th className="m3-num">นับแล้ว</th><th>หน่วย</th><th>ผลเทียบยอด</th>{onEdit && <th>จัดการ</th>}</tr></thead>
@@ -247,7 +262,7 @@ function CompareTable({ rows, barcodes, q, onEdit }: { rows: Total[]; barcodes: 
             <div className="line-clamp-1 max-w-[360px]"><Hl text={row.product_name} q={q} /></div>
             {barcode && <div className="text-xs tabular-nums text-m3-grey-500"><Hl text={barcode} q={q} barcode /></div>}
           </td>
-          <td className="m3-num tabular-nums">{num(row.expected)}</td>
+          <td className="m3-num tabular-nums">{num(row.expected)} <ReferenceAction row={row} editFile={editFile} /></td>
           <td className={`m3-num font-bold tabular-nums ${kind === "short" ? "text-m3-error-dark" : kind === "over" ? "text-m3-warning-dark" : ""}`}>{num(row.counted)}</td>
           <td className="text-m3-grey-600">{row.base_unit || "—"}</td>
           <td><CompareChip expected={row.expected} counted={row.counted} /></td>
@@ -258,7 +273,7 @@ function CompareTable({ rows, barcodes, q, onEdit }: { rows: Total[]; barcodes: 
   </div>;
 }
 
-function CompareList({ rows, barcodes, q, onEdit }: { rows: Total[]; barcodes: Map<string, string>; q: string; onEdit?: EntryHandler }) {
+function CompareList({ rows, barcodes, q, onEdit, editFile }: ComparisonProps) {
   return <ul className={`md:hidden ${LIST}`}>{rows.map(row => {
     const barcode = barcodes.get(row.product_id);
     return <li key={row.product_id} className="space-y-2 px-4 py-3.5">
@@ -273,6 +288,7 @@ function CompareList({ rows, barcodes, q, onEdit }: { rows: Total[]; barcodes: M
         <span>ในไฟล์ <b className="font-bold tabular-nums text-m3-grey-800">{num(row.expected)}</b></span>
         <span>นับแล้ว <b className="font-bold tabular-nums text-m3-grey-800">{num(row.counted)}</b> {row.base_unit}</span>
       </div>
+      <ReferenceAction row={row} editFile={editFile} />
       <CountActions entries={row.editableEntries} onEdit={onEdit} />
     </li>;
   })}</ul>;

@@ -7,7 +7,7 @@ import { readReferenceFile } from "@/app/(dashboard)/stock-counts/_lib/reference
 import { productTotals } from "@/lib/count-comparison";
 import { PostgresStockRepository } from "@/server/repositories/postgres/stock.repository";
 import { query, withDatabaseTransaction } from "@/server/repositories/postgres/database";
-import { dailyComparison, importCountReference, productComparison, warehouseReference } from "@/server/services/count-reference.service";
+import { referenceEdit, editCountReference, referenceItems, dailyComparison, importCountReference, productComparison, warehouseReference } from "@/server/services/count-reference.service";
 import { correctCount, correctionCommand } from "@/server/services/count-correction.service";
 import { countReport, findCountProduct, submitCount } from "@/server/services/count-round.service";
 
@@ -352,4 +352,42 @@ test("an ambiguous file barcode is stored without double-counting daily totals",
     expect(report.totals.filter(t => t.expected === 5)).toEqual([
         expect.objectContaining({ product_id: "SHARE-BAR", sku: "SHARE-BAR", expected: 5 }),
     ]);
+});
+
+test("admins can update the latest Express file without overwriting scans or prior dates", async () => {
+    const warehouse = "wh-ref-edit";
+    await query("insert into warehouses(warehouse_id,warehouse_code,warehouse_name) values($1,'REFEDIT','Reference edit')", [warehouse]);
+    await query("insert into locations(location_id,warehouse_id,location_code) values('ref-edit-a',$1,'A')", [warehouse]);
+    const product = await repo.products.create({
+        sku: "REF-EDIT-SKU", product_name: "Reference", category: "test", barcode: "REF-EDIT-BAR",
+        base_unit: "ชิ้น", minimum_stock: 0, description: "",
+    });
+    const admin = { id: "admin-ref-edit", username: "Editor", role: "ADMIN" as const, correlationId: randomUUID() };
+    const staff = { ...admin, id: "staff-ref-edit", role: "WAREHOUSE_STAFF" as const, warehouseAccess: warehouse };
+    const file = await withDatabaseTransaction(() => importCountReference(warehouse, "edit.csv", [
+        { row: 2, code: product.sku, shelf: "A", quantity: 3 },
+        { row: 3, code: product.barcode, shelf: "A", quantity: 2 },
+        { row: 4, code: product.sku, shelf: "", quantity: 1 },
+        { row: 5, code: "unknown-ref", shelf: "", quantity: 7 },
+    ]));
+    await query("update storage_rows set cells=jsonb_set(cells,'{3}',to_jsonb('2020-01-01'::text)) where tab_id=(select tab_id from storage_tabs where name=$1)", ["StockCountReferences/" + warehouse]);
+    await submitCount({ action: "submit", warehouse, product: product.product_id, shelf: "A", quantity: 2, request: randomUUID() }, staff);
+    const items = await referenceItems(file.id, product.product_id);
+    expect(items.map(i => [i.shelf_code, i.expected_qty])).toEqual([["", 1], ["A", 5]]);
+    const cmd = referenceEdit.parse({ action: "edit-reference", warehouse, fileId: file.id, row: items[1].row_no, quantity: 1.125 });
+    for (const quantity of [-1, 0.0001]) expect(referenceEdit.safeParse({ ...cmd, quantity }).success).toBe(false);
+    await expect(editCountReference(cmd, staff)).rejects.toMatchObject({ status: 403 });
+    await expect(editCountReference({ ...cmd, warehouse: "another" }, admin)).rejects.toMatchObject({ status: 409 });
+    await expect(editCountReference({ ...cmd, row: 500 }, admin)).rejects.toMatchObject({ status: 404 });
+    const saved = await editCountReference(cmd, admin);
+    await expect(editCountReference(cmd, admin)).rejects.toMatchObject({ status: 409 });
+    expect(productTotals(await productComparison(warehouse, product.product_id))).toEqual({ expected: 2.125, counted: 2 });
+    const next = await editCountReference({ ...cmd, fileId: saved.id, row: items[0].row_no, quantity: 0 }, admin);
+    expect(next).toMatchObject({ file_name: "edit.csv", row_count: 4, unmatched_count: 1 });
+    const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" });
+    const totals = (await dailyComparison(warehouse, today, [])).totals;
+    expect(totals.find(t => t.sku === product.sku)).toMatchObject({ expected: 1.125, counted: 2 });
+    expect(totals.find(t => t.sku === "unknown-ref")?.expected).toBe(7);
+    const old = await dailyComparison(warehouse, "2020-01-01", []);
+    expect(old.totals.find(t => t.sku === product.sku)?.expected).toBe(6);
 });

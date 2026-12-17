@@ -5,11 +5,13 @@ import { M3Empty, M3ErrorBanner, M3ErrorState, M3Skeleton } from "@/components/u
 import type { DailyCountReport, LiveCountRow } from "@/types/count-round";
 import { dateLabel, errorText, getCount } from "@/app/(dashboard)/stock-counts/_lib/count-client";
 import { CountActions, type EditTarget } from "./EditCountDialog";
+import type { ReferenceHandler } from "./EditReferenceDialog";
 import ReferenceUpload from "./ReferenceUpload";
 
 const slots = ["wh-01", "wh-02", "wh-03", "wh-04", "wh-05", "wh-06"];
 
-export default function AdminCountPanel({ warehouses, onImported, version, onEdit }: {
+export default function AdminCountPanel({ warehouses, onImported, version, onEdit, onReference }: {
+  onReference?: ReferenceHandler;
   onEdit?: (target: EditTarget) => void;
   warehouses: { warehouse_id: string; warehouse_name: string }[];
   onImported: () => void;
@@ -73,7 +75,8 @@ export default function AdminCountPanel({ warehouses, onImported, version, onEdi
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {slots.map(id => {
           const warehouse = warehouses.find(w => w.warehouse_id === id);
-          return warehouse ? <ReferenceUpload key={id} warehouse={id} name={warehouse.warehouse_name} onImported={onImported} />
+          return warehouse ? <ReferenceUpload key={id} warehouse={id} name={warehouse.warehouse_name} onImported={onImported}
+            onReference={onReference && (() => onReference({ warehouse: id, warehouseName: warehouse.warehouse_name }))} />
             : <div key={id} className="m3-card p-4"><strong>{getWarehouseName(id)}</strong><p className="text-sm text-m3-grey-600">โกดังนี้ยังไม่เปิดใช้งาน</p></div>;
         })}
       </div>
@@ -98,7 +101,12 @@ export default function AdminCountPanel({ warehouses, onImported, version, onEdi
             return <tr key={row.warehouse_id + row.product_id}>
               <td>{row.warehouse_name}</td>
               <td className="!whitespace-normal"><span className="font-semibold tabular-nums">{row.sku}</span> · {row.product_name}</td>
-              <td className="tabular-nums">{row.expected ?? "—"}</td>
+              <td className="tabular-nums">{row.expected ?? "—"}
+                {onReference && row.expected !== null && <div className="mt-1">
+                  <button type="button" className="m3-btn m3-btn-outline m3-btn-sm min-h-9"
+                    onClick={() => onReference({ warehouse: row.warehouse_id, warehouseName: row.warehouse_name, product: row.product_id })}>แก้ยอดในไฟล์</button>
+                </div>}
+              </td>
               <td className="font-bold tabular-nums">{row.counted} {row.base_unit}
                 {onEdit && <div className="mt-1"><CountActions entries={row.entries} onEdit={(entries, action) =>
                   onEdit({ warehouse: row.warehouse_id, warehouseName: row.warehouse_name, entries, action })} /></div>}

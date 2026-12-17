@@ -10,7 +10,7 @@ import { withMaintenanceGuard } from "@/server/storage-transaction";
 import { countSubmission, findCountProduct, findCountLocation, countReport, submitCount } from "@/server/services/count-round.service";
 import { countInvite } from "@/server/services/count-guest.service";
 import { CountProblem } from "@/server/services/count-problem";
-import { warehouseReference, importCountReference, productComparison, dailyComparison, referenceImport } from "@/server/services/count-reference.service";
+import { warehouseReference, importCountReference, productComparison, dailyComparison, referenceImport, referenceItems, referenceEdit, editCountReference } from "@/server/services/count-reference.service";
 import { withDatabaseTransaction } from "@/server/repositories/postgres/database";
 
 async function handle(req: NextRequest, action: (actor: Actor, reviewer: boolean, canEdit: boolean) => Promise<unknown>) {
@@ -65,6 +65,12 @@ export function GET(req: NextRequest) {
       if (!canManageCounts) throw new ForbiddenError();
       return { path: `/count-entry?warehouse=${warehouse}&invite=${countInvite(warehouse)}` };
     }
+    if (params.get("reference") === "items") {
+      if (!canEdit) throw new ForbiddenError();
+      const file = await warehouseReference(warehouse);
+      if (!file) throw new CountProblem("ไม่พบไฟล์เทียบยอดของโกดังนี้", 404);
+      return { file, items: await referenceItems(file.id, params.get("referenceProduct") ?? undefined) };
+    }
     if (params.has("reference") && canManageCounts) return warehouseReference(warehouse);
     if (params.has("date")) {
       if (!canManageCounts) throw new ForbiddenError();
@@ -84,6 +90,10 @@ export function GET(req: NextRequest) {
 export const POST = withMaintenanceGuard((req: NextRequest) =>
   handle(req, async (actor, reviewer, canEdit) => {
     const body = await req.json();
+    if (body?.action === "edit-reference") {
+      if (!canEdit) throw new ForbiddenError();
+      return editCountReference(referenceEdit.parse(body), actor);
+    }
     if (body?.action === "correct" || body?.action === "delete") {
       if (!canEdit) throw new ForbiddenError();
       return correctCount(correctionCommand.parse(body), actor);

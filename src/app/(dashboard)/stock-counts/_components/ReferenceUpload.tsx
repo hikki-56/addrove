@@ -5,7 +5,8 @@ import { errorText, getCount, sendCount } from "@/app/(dashboard)/stock-counts/_
 import { readReferenceFile } from "@/app/(dashboard)/stock-counts/_lib/reference-file";
 import type { CountReferenceFile } from "@/types/count-round";
 
-export default function ReferenceUpload({ warehouse, name, onImported }: {
+export default function ReferenceUpload({ warehouse, name, onImported, onReference }: {
+  onReference?: () => void;
   warehouse: string; name: string; onImported: () => void;
 }) {
   const input = useRef<HTMLInputElement>(null);
@@ -78,6 +79,8 @@ export default function ReferenceUpload({ warehouse, name, onImported }: {
       <button type="button" className="m3-btn m3-btn-outline h-10 gap-1.5 px-3.5" disabled={busy} onClick={() => input.current?.click()}>
         <SolarInboxIn size={18} /><span>{busy ? "กำลังนำเข้า…" : "นำเข้าไฟล์เทียบยอด"}</span>
       </button>
+      {file && onReference && <button type="button" className="m3-btn m3-btn-outline h-10 px-3.5"
+        disabled={busy} onClick={onReference}>แก้ยอดในไฟล์</button>}
       <input ref={input} type="file" className="hidden" accept=".xlsx,.csv" aria-label="ไฟล์เทียบยอด" onChange={e => {
         const selected = e.target.files?.[0];
         e.target.value = "";
