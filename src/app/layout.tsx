@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import Script from "next/script";
 import { fontVariables } from "./fonts";
 import { SessionProvider } from "next-auth/react";
 import { auth } from "@/server/auth";
@@ -20,6 +21,9 @@ export const metadata: Metadata = {
   description: "ระบบจัดการคลังสินค้าอัจฉริยะ ติดตามสต็อก ตำแหน่งจัดเก็บ และการเคลื่อนไหวสินค้าแบบเรียลไทม์",
 };
 
+// สคริปต์คงที่ (ไม่มีข้อมูลจากผู้ใช้ปนในโค้ด) — อ่านค่าที่เลือกไว้แล้วใส่ data-font-size ให้ <html>
+const FONT_SIZE_BOOT = `try{var v=localStorage.getItem("stockify-font-size");if(v==="sm"||v==="lg"||v==="xl")document.documentElement.dataset.fontSize=v}catch(e){}`;
+
 export default async function RootLayout({
   children,
 }: {
@@ -34,6 +38,8 @@ export default async function RootLayout({
   return (
     <html lang="th" className={`light ${fontVariables}`} data-theme="light" suppressHydrationWarning>
       <body className="font-thai antialiased" suppressHydrationWarning>
+        {/* ใส่ขนาดตัวอักษรที่ผู้ใช้เลือกไว้ (FontSizePicker) ก่อน hydrate เพื่อไม่ให้ตัวอักษรกระโดด */}
+        <Script id="font-size-boot" strategy="beforeInteractive" dangerouslySetInnerHTML={{ __html: FONT_SIZE_BOOT }} />
         <SessionProvider session={session}>
           <TabAuthProvider>
             <ThemeProvider>
