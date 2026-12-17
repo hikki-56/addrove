@@ -1,28 +1,54 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { ProductionMaterialActual, ProductionMaterialPlan } from "@/types/production-bom";
+import type { ExtraMaterialActual, ProductionMaterialActual, ProductionMaterialPlan, ReportMaterialOption } from "@/types/production-bom";
+import { isValidProductionStockQuantity, previewProductionBom } from "@/lib/production-bom";
+import { m3Cls } from "@/components/ui/m3";
 import type { ReportLocationOption } from "@/features/production/lib/report-locations";
 import { parseQtyInput, roundQty } from "@/features/production/lib/quantity";
-import { isValidProductionStockQuantity, previewProductionBom } from "@/lib/production-bom";
 import ReasonSelect from "./ReasonSelect";
+import ReportMaterialPicker from "./ReportMaterialPicker";
 
 export interface MaterialReportValue {
-  payload: { materials: ProductionMaterialActual[]; receipt_location_id: string; receipt_locations: Array<{ location_id: string; qty: number }>; material_reason: string };
+  payload: {
+    materials: ProductionMaterialActual[];
+    extra_materials?: ExtraMaterialActual[];
+    receipt_location_id: string;
+    receipt_locations: Array<{ location_id: string; qty: number }>;
+    material_reason: string;
+  };
   error: string | null;
 }
 
-interface Props { plan: ProductionMaterialPlan; good: number; defect: number; disabled: boolean; onChange: (value: MaterialReportValue) => void; compact?: boolean; dailyClose?: boolean; showErrors?: boolean; locations?: ReportLocationOption[]; locationError?: string | null; unit?: string }
-type Edit = { used?: string; scrap?: string; cause?: string };
-type ReceiptLine = { key: string; location_id: string; qty: string };
+interface Props {
+  locations: ReportLocationOption[];
+  locationError: string | null;
+  unit: string;
+  jobNo: string;
+  plan: ProductionMaterialPlan;
+  good: number;
+  defect: number;
+  over: number;
+  disabled: boolean;
+  onChange: (value: MaterialReportValue) => void;
+}
 
-export default function MaterialReportFields({ plan, good, defect, disabled, onChange, compact = false, dailyClose = false, showErrors = true, locations = [], locationError = null, unit = "" }: Props) {
-  const [edits, setEdits] = useState<Record<number, Edit>>({});
+type ReceiptLine = { key: string; location_id: string; qty: string };
+type Edit = { used?: string; scrap?: string; cause?: string; removed?: boolean };
+const quantityClass = "mt-1 h-11 w-full rounded-lg border border-[rgba(145,158,171,0.32)] px-2 text-right text-lg font-bold tabular-nums";
+
+export default function MaterialReportFields({ jobNo, locations, locationError, unit, plan, good, defect, over, disabled, onChange }: Props) {
+  const [edits, setEdits] = useState<Record<string, Edit>>({});
+  const [extras, setExtras] = useState<ReportMaterialOption[]>([]);
   const [lines, setLines] = useState<ReceiptLine[]>([{ key: "1", location_id: "", qty: "" }]);
   const autoQty = useRef("");
   const nextKey = useRef(2);
   const [reason, setReason] = useState("");
-  const preview = useMemo(() => previewProductionBom(plan.snapshot, good, plan.selection, { allowZero: true }), [plan, good]);
+  const canEdit = over > 0 && good > 0;
+  const preview = useMemo(() => previewProductionBom(plan.snapshot, good, plan.selection, {
+    allowZero: true, editableUsage: canEdit,
+  }), [plan, good, canEdit]);
+
   useEffect(() => {
     setLines((current) => {
       if (current.length !== 1) return current;
@@ -35,18 +61,43 @@ export default function MaterialReportFields({ plan, good, defect, disabled, onC
       return current;
     });
   }, [good]);
-  const value = useMemo(() => {
-    let error = preview.issues[0] || null;
-    const materials = preview.materials.map(i => {
-      const expected = good > 0 ? i.stock_qty || 0 : 0;
-      const used = dailyClose ? String(expected) : edits[i.item_id]?.used ?? String(expected);
-      const scrap = edits[i.item_id]?.scrap ?? "0";
-      const cause = edits[i.item_id]?.cause || "";
-      const usedQty = used.trim() === "" ? NaN : Number(used), scrapQty = scrap.trim() === "" ? NaN : Number(scrap);
-      if (!isValidProductionStockQuantity(usedQty, i.stock_unit) || !isValidProductionStockQuantity(scrapQty, i.stock_unit)) error ||= `${i.sku}: จำนวนไม่ถูกต้องตามหน่วย ${i.stock_unit}`;
-      if (scrapQty > 0 && !cause.trim()) error ||= `เลือกสาเหตุ: ${i.sku}`;
-      return { item_id: i.item_id, used_qty: usedQty, scrap_qty: scrapQty, scrap_cause: cause.trim() };
+  const rows = useMemo(() => {
+    const planned = preview.materials.map(i => {
+      const primaryId = plan.selection.material_locations?.[String(i.item_id)];
+      const sourceNames = (primaryId ? [...new Set([primaryId, ...plan.selection.material_extra_locations?.[String(i.item_id)] || []])] : []).flatMap(id => {
+        const source = plan.stock_locations?.find(l => l.product_id === i.product_id && l.location_id === id);
+        return source ? [source.location_code || source.location_name] : [];
+      });
+      return { ...i, key: String(i.item_id), expected: i.stock_qty ?? 0, pickup: sourceNames.join(" + ") };
     });
+    const added = canEdit ? extras.map(i => ({ ...i, key: `extra-${i.product_id}`, expected: 0, pickup: i.location_code })) : [];
+    return [...planned, ...added].map(i => {
+      const edit = edits[i.key];
+      const removed = canEdit && !!edit?.removed;
+      const used = canEdit ? edit?.used ?? ("item_id" in i ? String(i.expected) : "") : String(i.expected);
+      const scrap = edit?.scrap ?? "0";
+      const used_qty = removed ? 0 : used.trim() ? Number(used) : NaN;
+      const scrap_qty = removed ? 0 : scrap.trim() ? Number(scrap) : NaN;
+      const scrap_cause = scrap_qty > 0 ? edit?.cause?.trim() || "" : "";
+      return { ...i, removed, used, scrap, actual: { used_qty, scrap_qty, scrap_cause } };
+    });
+  }, [plan, preview, canEdit, extras, edits]);
+
+  const changed = rows.some(i => !("item_id" in i) || i.actual.used_qty !== i.expected);
+  const value = useMemo<MaterialReportValue>(() => {
+    let error = preview.issues[0] || null;
+    const materials: ProductionMaterialActual[] = [];
+    const added: ExtraMaterialActual[] = [];
+    for (const i of rows) {
+      const { used_qty, scrap_qty, scrap_cause } = i.actual;
+      if (!isValidProductionStockQuantity(used_qty, i.stock_unit) || !isValidProductionStockQuantity(scrap_qty, i.stock_unit)) error ||= `${i.sku}: จำนวนไม่ถูกต้องตามหน่วย ${i.stock_unit}`;
+      if (scrap_qty > 0 && !scrap_cause) error ||= `เลือกสาเหตุ: ${i.sku}`;
+      if ("item_id" in i) materials.push({ item_id: i.item_id, ...i.actual });
+      else {
+        if (used_qty + scrap_qty <= 0) error ||= `${i.sku}: ระบุจำนวนวัตถุดิบที่เพิ่ม`;
+        added.push({ product_id: i.product_id, location_id: i.location_id, stock_unit: i.stock_unit, ...i.actual });
+      }
+    }
     const filled = lines.filter((line) => line.location_id || line.qty.trim());
     const receipt_locations: Array<{ location_id: string; qty: number }> = [];
     if (good > 0) {
@@ -65,51 +116,20 @@ export default function MaterialReportFields({ plan, good, defect, disabled, onC
       if (receipt_locations.length === filled.length && sum !== roundQty(good)) error ||= "รวมจำนวนที่เก็บต้องเท่ากับยอดผลิตดี";
     }
     if (good > 0 && locationError) error ||= locationError;
-    if (dailyClose && defect > 0 && !materials.some(m => m.scrap_qty > 0)) error ||= "ใส่จำนวนเสียวัตถุดิบ";
-    const changed = materials.some((m, index) => m.used_qty !== (good > 0 ? preview.materials[index].stock_qty || 0 : 0));
+    if (defect > 0 && !rows.some(i => i.actual.scrap_qty > 0)) error ||= "ใส่จำนวนเสียวัตถุดิบ";
+    if (canEdit && !rows.some(i => i.actual.used_qty > 0)) error ||= "กรุณาระบุวัตถุดิบที่ใช้ผลิตอย่างน้อย 1 รายการ";
     if (changed && !reason.trim()) error ||= "ใช้วัตถุดิบไม่ตรงสูตร กรุณาบอกเหตุผล";
-    return { payload: { materials, receipt_location_id: receipt_locations[0]?.location_id || filled[0]?.location_id || "", receipt_locations, material_reason: reason.trim() }, error };
-  }, [preview, edits, good, lines, locationError, reason, dailyClose, defect]);
+    return { payload: { materials, ...(added.length ? { extra_materials: added } : {}),
+      receipt_location_id: receipt_locations[0]?.location_id || filled[0]?.location_id || "", receipt_locations, material_reason: changed ? reason.trim() : "" }, error };
+  }, [preview, rows, good, lines, locationError, changed, reason, canEdit, defect]);
   useEffect(() => { onChange(value); }, [value, onChange]);
-  const edit = (id: number, change: Edit) => setEdits(old => ({ ...old, [id]: { ...old[id], ...change } }));
+  const edit = (key: string, change: Edit) => setEdits(old => ({ ...old, [key]: { ...old[key], ...change } }));
+
   const updateLine = (key: string, change: Partial<ReceiptLine>) => setLines((current) => current.map((line) => line.key === key ? { ...line, ...change } : line));
-  const materialFields = <>
-    {preview.materials.map(i => {
-      const expected = good > 0 ? i.stock_qty || 0 : 0;
-      const primaryId = plan.selection.material_locations?.[String(i.item_id)];
-      const sourceNames = (primaryId ? [...new Set([primaryId, ...plan.selection.material_extra_locations?.[String(i.item_id)] || []])] : []).flatMap(id => {
-        const source = plan.stock_locations?.find(l => l.product_id === i.product_id && l.location_id === id);
-        return source ? [source.location_code || source.location_name] : [];
-      });
-      const pickup = sourceNames.length > 0 && <p className="mt-1 text-xs font-semibold text-m3-primary-dark">จุดรับ: {sourceNames.join(" + ")}</p>;
-      if (dailyClose) return <div key={i.item_id} role="group" aria-label={`วัตถุดิบ ${i.sku}`} className="space-y-2 rounded-xl border border-[rgba(145,158,171,0.2)] bg-white p-3">
-        <div className="flex items-center gap-3">
-          <div className="min-w-0 flex-1"><p className="text-sm font-semibold">{i.name || i.sku}</p><p className="mt-1 text-xs text-m3-grey-500">{i.sku} · ใช้ {expected} {i.stock_unit}</p>{pickup}</div>
-          <label className="w-24 shrink-0 text-xs font-semibold">เสีย ({i.stock_unit})
-            <input aria-label={`วัตถุดิบเสีย ${i.sku}`} type="number" inputMode="decimal" min="0" step="any" disabled={disabled} value={edits[i.item_id]?.scrap ?? "0"}
-              onChange={e => edit(i.item_id, { scrap: e.target.value })} className="mt-1 h-11 w-full rounded-lg border border-[rgba(145,158,171,0.32)] px-2 text-right text-lg font-bold tabular-nums" />
-          </label>
-        </div>
-        {Number(edits[i.item_id]?.scrap || 0) > 0 && <ReasonSelect label="สาเหตุ" ariaLabel={`สาเหตุวัตถุดิบเสีย ${i.sku}`} value={edits[i.item_id]?.cause || ""}
-          options={["ชำรุด", "แตก", "ประกอบเสีย"]} disabled={disabled} onChange={cause => edit(i.item_id, { cause })} />}
-      </div>;
-      return <div key={i.item_id} role="group" aria-label={`วัตถุดิบ ${i.sku}`} className="space-y-3 rounded-xl bg-white p-4 text-xs shadow-[0_0_0_1px_rgba(145,158,171,0.2)]">
-        <div><p className="text-sm font-bold text-m3-grey-800">{i.name || i.sku}</p><p className="mt-1 text-m3-grey-500">{i.sku} · {i.is_primary === 1 ? "ตัวหลัก" : "ตัวรอง"}</p>{pickup}</div>
-        <div className="grid items-end gap-3 sm:grid-cols-2">
-          {dailyClose ? <div className="rounded-lg bg-m3-grey-100 p-3"><p className="text-m3-grey-600">ใช้ผลิตสินค้าดีตามสูตร</p><p className="mt-1 text-lg font-bold tabular-nums">{expected} <span className="text-xs font-normal">{i.stock_unit}</span></p></div>
-            : <label>ใช้ได้ ({i.stock_unit})<input aria-label={`ใช้ผลิต ${i.sku}`} type="number" min="0" step="any" disabled={disabled} value={edits[i.item_id]?.used ?? String(expected)} onChange={e => edit(i.item_id, { used: e.target.value })} className="mt-1.5 w-full px-3 py-2 rounded-lg border border-[rgba(145,158,171,0.32)] bg-white text-sm text-m3-grey-800 focus:border-m3-grey-800 focus:ring-1 focus:ring-m3-grey-800 focus:outline-none disabled:bg-m3-grey-100 disabled:text-m3-grey-500" /></label>}
-          <label className="font-semibold text-m3-grey-800">เสียเท่าไหร่ ({i.stock_unit})<input aria-label={dailyClose ? `วัตถุดิบเสีย ${i.sku}` : `เสียก่อนประกอบ ${i.sku}`} type="number" min="0" step="any" disabled={disabled} value={edits[i.item_id]?.scrap ?? "0"} onChange={e => edit(i.item_id, { scrap: e.target.value })} className="mt-1.5 h-11 w-full rounded-lg border border-[rgba(145,158,171,0.32)] bg-white px-3 text-right text-lg font-bold tabular-nums text-m3-grey-800 focus:border-m3-grey-800 focus:ring-1 focus:ring-m3-grey-800 focus:outline-none disabled:bg-m3-grey-100 disabled:text-m3-grey-500" /></label>
-        </div>
-        {(() => { const u = dailyClose ? expected : Number(edits[i.item_id]?.used ?? expected), sc = Number(edits[i.item_id]?.scrap ?? 0); return Number.isFinite(u + sc) ? <p className="text-sm font-bold text-m3-grey-800">รวมตัดสต็อก {Math.round((u + sc) * 1e6) / 1e6} {i.stock_unit} <span className="text-xs font-normal text-m3-grey-500">(ใช้ผลิตสินค้าดี + วัตถุดิบเสีย)</span></p> : null; })()}
-        {Number(edits[i.item_id]?.scrap || 0) > 0 && <label className="block">เสียเพราะอะไร<input aria-label={`สาเหตุวัตถุดิบเสีย ${i.sku}`} disabled={disabled} value={edits[i.item_id]?.cause || ""} onChange={e => edit(i.item_id, { cause: e.target.value })} className="mt-1.5 w-full px-3 py-2 rounded-lg border border-[rgba(145,158,171,0.32)] bg-white text-sm text-m3-grey-800 focus:border-m3-grey-800 focus:ring-1 focus:ring-m3-grey-800 focus:outline-none disabled:bg-m3-grey-100 disabled:text-m3-grey-500" /></label>}
-      </div>;
-    })}
-    {!dailyClose && <label className="block text-xs">ถ้าใช้ไม่ตรงสูตร บอกเหตุผล<input disabled={disabled} value={reason} onChange={e => setReason(e.target.value)} className="mt-1.5 w-full px-3 py-2 rounded-lg border border-[rgba(145,158,171,0.32)] bg-white text-sm text-m3-grey-800 focus:border-m3-grey-800 focus:ring-1 focus:ring-m3-grey-800 focus:outline-none disabled:bg-m3-grey-100 disabled:text-m3-grey-500" /></label>}
-  </>;
   const fieldClass = "h-11 w-full px-3 tabular-nums rounded-lg border border-[rgba(145,158,171,0.32)] bg-white text-sm text-m3-grey-800 focus:border-m3-grey-800 focus:ring-1 focus:ring-m3-grey-800 focus:outline-none disabled:bg-m3-grey-100 disabled:text-m3-grey-500";
   const usedIds = new Set(lines.map((line) => line.location_id).filter(Boolean));
   const canRemove = lines.length > 1;
-  const locationField = (compact || good > 0) && <div className="space-y-2">
+  const locationField = <div className="space-y-2">
     <div className="flex items-end gap-2">
       <p className="min-w-0 flex-1 text-sm font-semibold">ผลิตได้จริงเก็บที่</p>
       <p className="w-28 shrink-0 text-sm font-semibold">{unit || "จำนวน"}</p>
@@ -137,16 +157,50 @@ export default function MaterialReportFields({ plan, good, defect, disabled, onC
     {locations.some((item) => !usedIds.has(item.location_id)) && <button type="button" disabled={disabled} onClick={() => setLines((current) => [...current, { key: String(nextKey.current++), location_id: "", qty: "" }])} className="text-sm font-semibold text-m3-grey-800">เพิ่มที่เก็บ</button>}
   </div>;
   return <section className="space-y-3">
-    {compact ? <>
-      {locationField}
-      {dailyClose ? <div className="space-y-3">
-        <h3 className="text-sm font-semibold">วัตถุดิบ</h3>
-        {materialFields}
-      </div> : <details className="rounded-lg bg-m3-grey-100 p-3">
-        <summary className="cursor-pointer text-sm font-bold">วัตถุดิบที่ใช้ · {preview.materials.length} รายการ</summary>
-        <div className="mt-3 space-y-3">{materialFields}</div>
-      </details>}
-    </> : <><h3 className="text-sm font-bold">วัตถุดิบที่ใช้</h3>{materialFields}{locationField}</>}
-    {showErrors && value.error && <p role="alert" className="text-xs font-bold text-m3-error-dark">{value.error}</p>}
+    {locationField}
+    <h3 className="text-sm font-semibold">วัตถุดิบ</h3>
+    {canEdit && <p className="text-sm text-m3-primary-dark">ผลิตเกินเป้า {over} {plan.snapshot.unit} · ปรับวัตถุดิบที่ใช้จริงได้เฉพาะรอบนี้</p>}
+    {rows.map(i => {
+      if (i.removed) return <div key={i.key} className="flex items-center justify-between rounded-lg bg-m3-grey-100 p-2 text-xs">
+        <span>นำ {i.sku} ออกแล้ว</span>
+        <button type="button" disabled={disabled} className="m3-btn m3-btn-sm m3-btn-text" aria-label={`คืนวัตถุดิบ ${i.sku}`}
+          onClick={() => edit(i.key, { removed: false })}>คืนรายการ</button>
+      </div>;
+      const total = i.actual.used_qty + i.actual.scrap_qty;
+      return <div key={i.key} role="group" aria-label={`วัตถุดิบ ${i.sku}`} className="space-y-2 rounded-xl border border-[rgba(145,158,171,0.2)] bg-white p-3">
+        <div className={canEdit ? "grid grid-cols-2 gap-3" : "flex items-center gap-3"}>
+          <div className="col-span-2 flex min-w-0 flex-1 items-start justify-between gap-2">
+            <div>
+              <p className="text-sm font-semibold">{i.name || i.sku}</p>
+              <p className="mt-1 text-xs text-m3-grey-500">{i.sku} · {"item_id" in i ? `${canEdit ? "ตามสูตร" : "ใช้"} ${i.expected} ${i.stock_unit}` : "เพิ่มนอกสูตร"}</p>
+              {i.pickup && <p className="mt-1 text-xs font-semibold text-m3-primary-dark">จุดรับ: {i.pickup}</p>}
+            </div>
+            {canEdit && <button type="button" disabled={disabled} aria-label={`ลบวัตถุดิบ ${i.sku}`} className="m3-btn m3-btn-sm text-m3-error-dark"
+              onClick={() => {
+                if ("item_id" in i) edit(i.key, { removed: true });
+                else {
+                  setExtras(old => old.filter(o => o.product_id !== i.product_id));
+                  setEdits(old => { const next = { ...old }; delete next[i.key]; return next; });
+                }
+              }}>ลบ</button>}
+          </div>
+          {canEdit && <label className="text-xs font-semibold">ใช้จริง ({i.stock_unit})
+            <input aria-label={`ใช้ผลิต ${i.sku}`} type="number" inputMode="decimal" min="0" step="any" placeholder="0"
+              disabled={disabled} value={i.used} onChange={e => edit(i.key, { used: e.target.value })} className={quantityClass} />
+          </label>}
+          <label className={`text-xs font-semibold ${canEdit ? "" : "w-24 shrink-0"}`}>เสีย ({i.stock_unit})
+            <input aria-label={`วัตถุดิบเสีย ${i.sku}`} type="number" inputMode="decimal" min="0" step="any" disabled={disabled}
+              value={i.scrap} onChange={e => edit(i.key, { scrap: e.target.value })} className={quantityClass} />
+          </label>
+        </div>
+        {canEdit && Number.isFinite(total) && <p className="text-xs font-semibold">รวมตัดสต็อก {Math.round(total * 1000) / 1000} {i.stock_unit}</p>}
+        {i.actual.scrap_qty > 0 && <ReasonSelect label="สาเหตุ" ariaLabel={`สาเหตุวัตถุดิบเสีย ${i.sku}`} value={edits[i.key]?.cause || ""}
+          options={["ชำรุด", "แตก", "ประกอบเสีย"]} disabled={disabled} onChange={cause => edit(i.key, { cause })} />}
+      </div>;
+    })}
+    {canEdit && <ReportMaterialPicker jobNo={jobNo} selected={extras} disabled={disabled} onAdd={option => setExtras(old => [...old, option])} />}
+    {changed && <label className="block text-sm font-semibold">เหตุผลที่ใช้วัตถุดิบต่างจากสูตร
+      <input disabled={disabled} value={reason} maxLength={500} onChange={e => setReason(e.target.value)} className={`mt-1.5 ${m3Cls.input}`} />
+    </label>}
   </section>;
 }

@@ -7,9 +7,9 @@ import { listProductionBoms, saveProductionBomRoles } from "@/server/production/
 import { createBomFormula, deleteBomFormula, getBomManagementData, updateProductBomFormula } from "@/server/production/bom-management.service";
 import { getRepository } from "@/server/repositories";
 import { createJobs, submitJobs, startJob, reportProduction, cancelJob, reopenJob, getJobDetail, deleteDraft, updateJob } from "@/server/production/production-job.service";
-import { previewMaterialAvailability, listProductionCapacities } from "@/server/production/production-material.service";
+import { previewMaterialAvailability, listProductionCapacities, searchReportMaterials } from "@/server/production/production-material.service";
 import { availableMaterialSources } from "@/server/production/production-material-sources.service";
-import { productionBomSelectionSchema } from "@/server/production/production-schemas";
+import { productionBomSelectionSchema, reportProductionSchema } from "@/server/production/production-schemas";
 import { issueStock } from "@/server/services/stock/issue-stock";
 import { moveStock } from "@/server/services/stock/move-stock";
 import { completeTransfer } from "@/server/services/stock/transfer-stock";
@@ -241,6 +241,47 @@ test('daily close rejects missing scrap, overridden good usage, partial reports 
   expect(await query('SELECT * FROM stock_summary ORDER BY product_id,location_id')).toEqual(before);
   expect((await getJobDetail(f.job.job_no))?.job.status).toBe('IN_PROGRESS');
   expect((await getJobDetail(f.job.job_no))?.reports).toEqual([]);
+});
+
+test("cumulative overproduction allows replacing a material and changing usage only for this report", async () => {
+  const f = await fixture(3);
+  const extra = (await fixture()).shared;
+  await submitJobs(admin, [f.job.job_no]);
+  await startJob(actor, f.job.job_no);
+  const jobNo = f.job.job_no;
+  const plan = (await getJobDetail(jobNo))!.job.material_plan!;
+  await reportProduction(actor, jobNo, { good_qty: 2, defect_qty: 0, defect_cause: "", note: "", photo_url: "", report_kind: "PARTIAL",
+    close_reason: "", receipt_location_id: "fg-A", idempotency_key: "over-first-round",
+    materials: [{ item_id: f.mainId, used_qty: 4, scrap_qty: 0, scrap_cause: "" }, { item_id: f.sharedId, used_qty: 2, scrap_qty: 0, scrap_cause: "" }] });
+  expect(await searchReportMaterials(jobNo, extra.sku)).toContainEqual(expect.objectContaining({ product_id: extra.product_id, location_id: "raw-A" }));
+  expect((await searchReportMaterials(jobNo, f.main.sku)).some(i => i.product_id === f.main.product_id)).toBe(false);
+  const additional = { product_id: extra.product_id, location_id: "raw-A", stock_unit: extra.base_unit, used_qty: 2, scrap_qty: 1, scrap_cause: "แตก" };
+  const input = reportProductionSchema.parse({ daily_close: true, report_kind: "FINAL", good_qty: 2, defect_qty: 1, defect_cause: "แตก",
+    close_reason: "ผลิตเกินเป้า", material_reason: "เปลี่ยนวัตถุดิบ", receipt_location_id: "fg-A", idempotency_key: "over-final-round",
+    materials: [{ item_id: f.mainId, used_qty: 5, scrap_qty: 0, scrap_cause: "" }, { item_id: f.sharedId, used_qty: 0, scrap_qty: 0, scrap_cause: "" }],
+    extra_materials: [additional] });
+  const before = await query("SELECT * FROM stock_summary ORDER BY product_id,location_id");
+  const invalid = [
+    { good_qty: 1 }, { material_reason: "" }, { extra_materials: [additional, additional] },
+    ...[{ product_id: f.main.product_id }, { product_id: f.fg.product_id }, { location_id: "raw-other" },
+      { used_qty: 11 }, { used_qty: 0.5 }, { stock_unit: "kg" }, { scrap_cause: "" }].map(patch => ({ extra_materials: [{ ...additional, ...patch }] })),
+  ];
+  for (const [index, patch] of invalid.entries()) {
+    await expect(reportProduction(actor, jobNo, { ...input, ...patch, idempotency_key: `over-invalid-${index}` })).rejects.toThrow();
+  }
+  expect(await query("SELECT * FROM stock_summary ORDER BY product_id,location_id")).toEqual(before);
+  expect((await reportProduction(actor, jobNo, input)).job.over_qty).toBe(1);
+  expect((await reportProduction(actor, jobNo, input)).replayed).toBe(true);
+  const stocks = await query("SELECT product_id,quantity FROM stock_summary WHERE product_id=ANY($1::text[])", [[f.main.product_id, f.shared.product_id, extra.product_id, f.fg.product_id]]);
+  expect(Object.fromEntries(stocks.map(i => [i.product_id, Number(i.quantity)]))).toEqual({
+    [f.main.product_id]: 21, [f.shared.product_id]: 8, [extra.product_id]: 7, [f.fg.product_id]: 4,
+  });
+  const detail = (await getJobDetail(jobNo))!;
+  expect(detail.job.material_plan?.snapshot).toEqual(plan.snapshot);
+  expect(detail.job.material_plan?.selection).toEqual(plan.selection);
+  const final = detail.reports.find(r => r.report_kind === "FINAL")!;
+  expect(final.material_details).toEqual([expect.objectContaining({ sku: f.main.sku, used_qty: 5 }),
+    expect.objectContaining({ sku: extra.sku, used_qty: 2, scrap_qty: 1, total_qty: 3, location_id: "raw-A" })]);
 });
 
 test("invalid recipe creation rolls back its header and does not leave an orphan formula", async () => {

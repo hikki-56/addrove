@@ -4,7 +4,7 @@ import { getReservedEntries } from "@/server/services/outbound/stock-reservation
 import type { IStockRepository } from "@/server/repositories/interfaces";
 import type { Document } from "@/types/models";
 import type { ProductionJob, ProductionReport } from "@/types/production";
-import type { ProductionBomSelection, ProductionCapacity, ProductionMaterialActual, ProductionMaterialPlan } from "@/types/production-bom";
+import type { ExtraMaterialActual, ProductionBomSelection, ProductionCapacity, ProductionMaterialActual, ProductionMaterialPlan, ReportMaterialOption } from "@/types/production-bom";
 import { previewProductionBom, isValidProductionStockQuantity, productionMainCapacity } from "@/lib/production-bom";
 import { listProductionBoms } from "@/server/production/production-bom.service";
 import { ProductionError } from "@/server/production/production-error";
@@ -179,31 +179,73 @@ export async function assertMaterialReplay(jobNo: string, reportId: string, requ
 export interface MaterialReportInput {
   daily_close?: boolean;
   materials?: ProductionMaterialActual[];
+  extra_materials?: ExtraMaterialActual[];
   receipt_location_id?: string;
   receipt_locations?: Array<{ location_id: string; qty: number }>;
   material_reason?: string;
+}
+
+export async function searchReportMaterials(jobNo: string, term: string) {
+  const plan = await getMaterialPlan(jobNo);
+  if (!plan) throw new ProductionError("ไม่พบแผนวัตถุดิบของงานนี้", 404);
+  const excluded = [plan.snapshot.product_id, ...plan.snapshot.items.map(i => i.product_id)];
+  const rows = await query<ReportMaterialOption>(`SELECT p.product_id,p.sku,p.product_name AS name,p.base_unit AS stock_unit,
+      l.location_id,coalesce(nullif(l.location_code,''),l.location_name,l.location_id) AS location_code,s.quantity
+    FROM stock_summary s JOIN products p USING(product_id) JOIN locations l USING(location_id)
+    WHERE s.warehouse_id=$1 AND l.warehouse_id=$1 AND l.active AND p.active AND s.quantity>0
+      AND NOT (p.product_id=ANY($2::text[]))
+      AND strpos(lower(concat_ws(' ',p.sku,p.product_name,p.barcode)),lower($3))>0
+    ORDER BY (p.sku=$3 OR p.barcode=$3) DESC NULLS LAST,p.sku,l.location_code LIMIT 30`,
+    [plan.snapshot.items[0]?.warehouse_id, excluded, term.trim()]);
+  return rows.map(row => ({ ...row, quantity: Number(row.quantity) }));
 }
 
 export async function postMaterialReport(repo: IStockRepository, job: ProductionJob, report: ProductionReport, input: MaterialReportInput, request: unknown, actorId: string): Promise<Document> {
   const plan = await getMaterialPlan(job.job_no);
   if (!plan) throw new ProductionError("งานนี้ยังไม่มีสูตรวัตถุดิบ กรุณาให้ Admin ผูกสูตรก่อนรายงานผล");
   if (!isValidProductionStockQuantity(report.good_qty, plan.snapshot.unit) || !isValidProductionStockQuantity(report.defect_qty, plan.snapshot.unit)) throw new ProductionError(`จำนวนสินค้าดีและสินค้าที่เสียไม่ถูกต้องตามหน่วย ${plan.snapshot.unit}`);
-  const preview = previewProductionBom(plan.snapshot, report.good_qty, plan.selection, { allowZero: true }); // ตัดวัตถุดิบตามยอดผลิตดีเท่านั้น
+  // The job already includes this report's good output, computed under the job lock.
+  const canEdit = input.daily_close && job.over_qty > 0 && report.good_qty > 0;
+  const extras = input.extra_materials || [];
+  if (extras.length && !canEdit) throw new ProductionError("เพิ่มวัตถุดิบได้เมื่อผลิตดีเกินเป้าเท่านั้น");
+  const preview = previewProductionBom(plan.snapshot, report.good_qty, plan.selection, { allowZero: true, editableUsage: canEdit });
   // A close-only report consumes no default materials, but still validates the frozen units.
   if (preview.issues.length) throw new ProductionError(preview.issues.join(" · "));
   const actual = input.materials || [];
   if (actual.length !== plan.snapshot.items.length || new Set(actual.map(i => i.item_id)).size !== actual.length) throw new ProductionError("กรุณาระบุยอดใช้จริงและของเสียให้ครบทุกวัตถุดิบ ห้ามมีรายการซ้ำ");
-  if (input.daily_close && report.defect_qty > 0 && !actual.some(i => i.scrap_qty > 0)) throw new ProductionError("กรุณาระบุรหัสวัตถุดิบที่เสียและจำนวนที่เสียจริง");
-  const details = preview.materials.map(i => {
+  if (input.daily_close && report.defect_qty > 0 && ![...actual, ...extras].some(i => i.scrap_qty > 0)) throw new ProductionError("กรุณาระบุรหัสวัตถุดิบที่เสียและจำนวนที่เสียจริง");
+  const registry = await query<{ product_id: string; sku: string; product_name: string; base_unit: string; active: boolean }>(
+    "SELECT product_id,sku,product_name,base_unit,active FROM products WHERE product_id=ANY($1::text[])",
+    [[job.product_id, ...preview.materials.map(i => i.product_id), ...extras.map(i => i.product_id)]]);
+  const selection = { ...plan.selection, material_locations: { ...plan.selection.material_locations } };
+  const seen = new Set([job.product_id, ...preview.materials.map(i => i.product_id)]);
+  const added = extras.map((a, index) => {
+    if (seen.has(a.product_id)) throw new ProductionError("ห้ามเพิ่มวัตถุดิบซ้ำหรือใช้สินค้าที่กำลังผลิต");
+    seen.add(a.product_id);
+    const product = registry.find(p => p.product_id === a.product_id);
+    if (!product?.active || product.base_unit !== a.stock_unit || !a.location_id.trim()) throw new ProductionError("ตรวจสอบวัตถุดิบที่เพิ่ม หน่วย และจุดรับอีกครั้ง");
+    if (a.used_qty + a.scrap_qty <= 0) throw new ProductionError(`${product.sku}: ระบุจำนวนวัตถุดิบที่เพิ่ม`);
+    // Report-local IDs cannot overlap positive recipe IDs or change the saved pickup points.
+    const item_id = -(index + 1);
+    selection.material_locations[String(item_id)] = a.location_id;
+    return { ...a, item_id, sku: product.sku, name: product.product_name, warehouse_id: plan.snapshot.items[0].warehouse_id,
+      expected_qty: 0, total_qty: round(a.used_qty + a.scrap_qty) };
+  });
+  const planned = preview.materials.map(i => {
     const a = actual.find(a => a.item_id === i.item_id);
-    if (!a || !isValidProductionStockQuantity(a.used_qty, i.stock_unit) || !isValidProductionStockQuantity(a.scrap_qty, i.stock_unit)) throw new ProductionError(`${i.sku}: จำนวนใช้จริงหรือของเสียไม่ถูกต้องตามหน่วยสต็อก`);
-    if (a.scrap_qty > 0 && !a.scrap_cause.trim()) throw new ProductionError(`${i.sku}: มีวัตถุดิบเสียต้องระบุสาเหตุ`);
+    if (!a) throw new ProductionError(`${i.sku}: กรุณาระบุยอดใช้จริง`);
     const expected = report.good_qty > 0 ? i.stock_qty! : 0;
-    if (input.daily_close && a.used_qty !== expected) throw new ProductionError(`${i.sku}: ยอดใช้ผลิตสินค้าดีต้องตรงตามสูตรของจำนวนผลิตดีจริง`);
-    if (a.used_qty !== expected && !input.material_reason?.trim()) throw new ProductionError("ยอดใช้จริงต่างจากสูตร ต้องระบุเหตุผล");
+    if (input.daily_close && !canEdit && a.used_qty !== expected) throw new ProductionError(`${i.sku}: ยอดใช้ผลิตสินค้าดีต้องตรงตามสูตรของจำนวนผลิตดีจริง`);
     return { ...i, ...a, expected_qty: expected, total_qty: round(a.used_qty + a.scrap_qty) };
   });
-  const registry = await query("SELECT product_id,base_unit,active FROM products WHERE product_id=ANY($1::text[])", [[job.product_id, ...details.map(i => i.product_id)]]);
+  for (const i of [...planned, ...added]) {
+    if (!isValidProductionStockQuantity(i.used_qty, i.stock_unit) || !isValidProductionStockQuantity(i.scrap_qty, i.stock_unit)) throw new ProductionError(`${i.sku}: จำนวนใช้จริงหรือของเสียไม่ถูกต้องตามหน่วยสต็อก`);
+    if (i.scrap_qty > 0 && !i.scrap_cause.trim()) throw new ProductionError(`${i.sku}: มีวัตถุดิบเสียต้องระบุสาเหตุ`);
+  }
+  if ((added.length || planned.some(i => i.used_qty !== i.expected_qty)) && !input.material_reason?.trim()) throw new ProductionError("ยอดใช้จริงต่างจากสูตร ต้องระบุเหตุผล");
+  // Keep all recipe IDs in the replay request. Removed lines have zero usage and zero scrap.
+  const details = canEdit ? [...planned.filter(i => i.total_qty > 0), ...added] : planned;
+  if (canEdit && !details.some(i => i.used_qty > 0)) throw new ProductionError("กรุณาระบุวัตถุดิบที่ใช้ผลิตอย่างน้อย 1 รายการ");
   for (const i of details) if (!registry.some(p => p.product_id === i.product_id && p.active && p.base_unit === i.stock_unit)) throw new ProductionError(`${i.sku}: หน่วยหรือสถานะวัตถุดิบเปลี่ยนหลังวางแผน กรุณาตรวจสอบ`);
   if (!registry.some(p => p.product_id === job.product_id && p.active && p.base_unit === plan.snapshot.stock_unit)) throw new ProductionError("หน่วยหรือสถานะสินค้าสำเร็จรูปเปลี่ยนหลังวางแผน");
   const warehouses = await repo.warehouses.findAll();
@@ -234,7 +276,7 @@ export async function postMaterialReport(repo: IStockRepository, job: Production
     totals.set(key, { qty: round((old?.qty || 0) + i.total_qty), product_id: i.product_id, warehouse_id: i.warehouse_id, sku: i.sku });
   }
   for (const i of totals.values()) if (i.qty > await availableStock(repo, i.product_id, i.warehouse_id, job.job_no)) throw new ProductionError(`${i.sku}: วัตถุดิบไม่พอหรือถูกจองให้งานอื่นแล้ว`);
-  await materialSourceLimits(repo, details.map(i => ({ ...i, quantity: i.total_qty })), plan.selection, job.job_no, true);
+  await materialSourceLimits(repo, details.map(i => ({ ...i, quantity: i.total_qty })), selection, job.job_no, true);
   // Convert this job's reservation into actual usage inside the caller's writer
   // transaction. Other jobs remain protected; rollback restores this reservation.
   await releaseMaterialReservations(job.job_no);
@@ -242,10 +284,10 @@ export async function postMaterialReport(repo: IStockRepository, job: Production
     document_date: report.reported_at.slice(0, 10), status: "POSTED", note: JSON.stringify({ kind: "PRODUCTION_RESULT", job_no: job.job_no, report_id: report.report_id, bom_id: plan.snapshot.bom_id }), created_by: actorId, created_at: report.reported_at };
   await repo.documents.create(doc);
   // Single-shelf items first, so a multi-shelf item cannot drain their only source.
-  const sourceCount = (itemId: number) => pickupLocationIds(plan.selection, itemId).length;
+  const sourceCount = (itemId: number) => pickupLocationIds(selection, itemId).length;
   for (const i of [...details].sort((a, b) => sourceCount(a.item_id) - sourceCount(b.item_id))) {
     if (i.total_qty === 0) continue;
-    const sourceIds = pickupLocationIds(plan.selection, i.item_id);
+    const sourceIds = pickupLocationIds(selection, i.item_id);
     if (!sourceIds.length && !repo.stockSummary.allocateTransferSources) throw new ProductionError("ระบบจัดสรรวัตถุดิบจากตำแหน่งเก็บยังไม่พร้อม");
     let allocations: Array<{ location_id: string; qty: number }>;
     if (sourceIds.length > 1) {

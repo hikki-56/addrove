@@ -91,9 +91,25 @@ export interface ProductionMaterialPlan {
 
 export interface ProductionMaterialActual {
   item_id: number;
-  /** Daily close: recipe usage for good output. Legacy reports may include defective output. */
+  /** Usage for good output, adjustable when cumulative good output exceeds the target. */
   used_qty: number;
   /** Additional material loss by SKU, excluded from used_qty and deducted separately. */
   scrap_qty: number;
   scrap_cause: string;
+}
+
+export interface ExtraMaterialActual extends Omit<ProductionMaterialActual, "item_id"> {
+  product_id: string;
+  location_id: string;
+  stock_unit: string;
+}
+
+export interface ReportMaterialOption {
+  product_id: string;
+  sku: string;
+  name: string;
+  stock_unit: string;
+  location_id: string;
+  location_code: string;
+  quantity: number;
 }

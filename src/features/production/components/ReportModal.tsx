@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useEscapeKey } from "@/hooks/use-escape-key";
 import type { ProductionJob } from "@/types/production";
-import type { ProductionMaterialActual } from "@/types/production-bom";
+import type { ExtraMaterialActual, ProductionMaterialActual } from "@/types/production-bom";
 import { parseQtyInput, roundQty } from "@/features/production/lib/quantity";
 import { useProductionReportLocations } from "@/features/production/hooks/use-production-report-locations";
 import { M3ErrorBanner, M3SubmitLabel, m3Cls } from "@/components/ui/m3";
@@ -14,6 +14,7 @@ import ReasonSelect from "./ReasonSelect";
 export interface ReportPayload {
   daily_close?: boolean;
   materials?: ProductionMaterialActual[];
+  extra_materials?: ExtraMaterialActual[];
   receipt_location_id?: string;
   receipt_locations?: Array<{ location_id: string; qty: number }>;
   material_reason?: string;
@@ -60,11 +61,12 @@ export default function ReportModal({ open, job, submitting, error, onClose, onS
   const cumGood = roundQty((job?.produced_good || 0) + good), cumDefect = roundQty((job?.defect_total || 0) + defect);
   const remaining = Math.max(0, roundQty((job?.target_qty || 0) - cumGood));
   const over = Math.max(0, roundQty(cumGood - (job?.target_qty || 0)));
-  const materialCauses = [...new Set(materialValue?.payload.materials.filter(m => m.scrap_qty > 0).map(m => m.scrap_cause).filter(Boolean) || [])].join(" / ");
+  const usage = [...(materialValue?.payload.materials ?? []), ...(materialValue?.payload.extra_materials ?? [])];
+  const materialCauses = [...new Set(usage.filter(m => m.scrap_qty > 0).map(m => m.scrap_cause).filter(Boolean))].join(" / ");
   const selectedCause = defectCause.trim() || materialCauses.slice(0, 500);
   const accountedFor = remaining > 0 && defect > 0 && cumGood + cumDefect >= (job?.target_qty || 0);
   const closingReason = closeReason.trim() || (accountedFor && selectedCause ? `ผลิตดี ${cumGood} เสีย ${cumDefect} · ${selectedCause}` : "");
-  const hasQuantity = good + defect > 0 || !!materialValue?.payload.materials.some(m => m.used_qty + m.scrap_qty > 0);
+  const hasQuantity = good + defect > 0 || usage.some(m => m.used_qty + m.scrap_qty > 0);
   const overItems = useMemo(() => {
     if (!job) return [];
     const items = [{ id: "fg", label: job.product_name, hint: job.sku }];
@@ -128,7 +130,7 @@ export default function ReportModal({ open, job, submitting, error, onClose, onS
           </select>
         </label>}
         {defect > 0 && !job.material_plan && <ReasonSelect label="สาเหตุของเสีย" value={defectCause} options={["ชำรุด", "แตก", "ประกอบเสีย"]} disabled={submitting} onChange={setDefectCause} />}
-        {job.material_plan && <MaterialReportFields key={job.job_no} compact dailyClose showErrors={false} plan={job.material_plan} good={good} defect={defect} disabled={submitting} onChange={setMaterialValue} locations={receipt} locationError={locationError} unit={job.unit} />}
+        {job.material_plan && <MaterialReportFields key={job.job_no} jobNo={job.job_no} over={over} plan={job.material_plan} good={good} defect={defect} disabled={submitting} onChange={setMaterialValue} locations={receipt} locationError={locationError} unit={job.unit} />}
         {hasQuantity && (remaining > 0 || over > 0) && !accountedFor && <ReasonSelect label="เหตุผลปิดงาน" value={closeReason}
           options={["ผลิตไม่ครบ", "วัตถุดิบไม่พอ", "หยุดงาน", "ผลิตเกินเป้า"]} disabled={submitting} onChange={setCloseReason} />}
         {attempted && formError && <p role="alert" className="text-sm font-semibold text-m3-error-dark">{formError}</p>}

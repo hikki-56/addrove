@@ -29,7 +29,7 @@ function factorFor(unit: string, stockUnit: string, supplied: number | undefined
   return typeof supplied === "number" && Number.isFinite(supplied) && supplied > 0 ? supplied : null;
 }
 
-export function previewProductionBom(formula: ProductionBomFormula, targetQty: number, selection: Partial<ProductionBomSelection> = {}, options: { allowZero?: boolean } = {}): ProductionBomPreview {
+export function previewProductionBom(formula: ProductionBomFormula, targetQty: number, selection: Partial<ProductionBomSelection> = {}, options: { allowZero?: boolean; editableUsage?: boolean } = {}): ProductionBomPreview {
   const issues: string[] = [];
   if (!Number.isFinite(targetQty) || targetQty < 0 || targetQty === 0 && !options.allowZero) issues.push("จำนวนผลิตต้องมากกว่า 0");
   if (!Number.isFinite(formula.base_qty) || formula.base_qty <= 0) issues.push("จำนวนฐานของสูตรต้องมากกว่า 0");
@@ -55,10 +55,14 @@ export function previewProductionBom(formula: ProductionBomFormula, targetQty: n
     const rawRecipeQty = item.qty * targetQty / formula.base_qty * (1 + item.waste_percentage / 100);
     const recipeQty = round(rawRecipeQty);
     const rawStockQty = itemFactor === null ? null : rawRecipeQty * itemFactor;
-    const stockQty = rawStockQty === null ? null : round(rawStockQty);
+    let stockQty = rawStockQty === null ? null : round(rawStockQty);
     if (!Number.isFinite(recipeQty) || stockQty !== null && !Number.isFinite(stockQty)) issues.push(`${item.sku}: คำนวณจำนวนไม่ได้`);
-    if (rawStockQty !== null && countUnits.has(item.stock_unit) && Math.abs(rawStockQty - Math.round(rawStockQty)) > 1e-8) issues.push(`${item.sku}: จำนวนใช้หลังแปลงหน่วยเป็นเศษ ต้องตรวจจำนวนผลิตหรืออัตราแปลงก่อน`);
-    if (rawStockQty !== null && Math.abs(rawStockQty - stockQty!) > 1e-8) issues.push(`${item.sku}: ผลคำนวณละเอียดเกิน 0.001 หน่วย ต้องตรวจจำนวนผลิตหรืออัตราแปลง`);
+    if (!options.editableUsage && rawStockQty !== null && countUnits.has(item.stock_unit) && Math.abs(rawStockQty - Math.round(rawStockQty)) > 1e-8) issues.push(`${item.sku}: จำนวนใช้หลังแปลงหน่วยเป็นเศษ ต้องตรวจจำนวนผลิตหรืออัตราแปลงก่อน`);
+    if (rawStockQty !== null && Math.abs(rawStockQty - stockQty!) > 1e-8) {
+      // Require an explicit valid actual instead of silently rounding the recipe usage.
+      if (options.editableUsage) stockQty = rawStockQty;
+      else issues.push(`${item.sku}: ผลคำนวณละเอียดเกิน 0.001 หน่วย ต้องตรวจจำนวนผลิตหรืออัตราแปลง`);
+    }
     return { ...item, is_primary: role, role_confirmed: roleConfirmed, recipe_qty: recipeQty, stock_qty: stockQty, factor: itemFactor };
   });
   if (!materials.some(i => i.is_primary === 1 && i.role_confirmed)) issues.push("สูตรต้องมีวัตถุดิบหลักอย่างน้อยหนึ่งรายการเพื่อคำนวณกำลังผลิต");

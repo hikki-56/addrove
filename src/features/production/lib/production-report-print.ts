@@ -39,7 +39,7 @@ export function buildProductionReportSlip(job: ProductionJob, report: Production
     kind_label: reportKindLabel(report), reasons,
     receipt_location_code: report.receipt_location_code || "",
     materials: (report.material_details ?? []).map(m => ({
-      sku: m.sku, name: names.get(m.sku) || "", used_qty: m.used_qty, scrap_qty: m.scrap_qty,
+        sku: m.sku, name: m.name || names.get(m.sku) || "", used_qty: m.used_qty, scrap_qty: m.scrap_qty,
       total_qty: m.total_qty, unit: m.stock_unit, cause: m.scrap_cause || "",
     })),
   };

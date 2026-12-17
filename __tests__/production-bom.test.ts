@@ -82,3 +82,13 @@ test("conversion happens before rounding and tiny count usage cannot disappear",
   expect(previewProductionBom(f, 1, { material_factors: { "1": 3 } }).issues).toEqual([]);
   expect(previewProductionBom({ ...formula, base_qty: 10000, items: [{ ...formula.items[0], qty: 1 }] }, 1).issues.length).toBeGreaterThan(0);
 });
+
+test("editable usage preserves a fractional estimate for correction while finished-unit checks stay active", () => {
+  const f = { ...formula, base_qty: 3, items: [{ ...formula.items[0], qty: 1 }] };
+  expect(previewProductionBom(f, 4).issues.length).toBeGreaterThan(0);
+  const editable = previewProductionBom(f, 4, {}, { editableUsage: true });
+  expect(editable.issues).toEqual([]);
+  expect(editable.materials[0].stock_qty).toBe(4 / 3);
+  expect(isValidProductionStockQuantity(editable.materials[0].stock_qty!, "ตัว")).toBe(false);
+  expect(previewProductionBom(f, 4.5, {}, { editableUsage: true }).issues.join(" ")).toContain("จำนวนเต็ม");
+});

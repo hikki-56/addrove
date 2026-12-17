@@ -960,6 +960,7 @@ async function reportProductionInternal(
     const isFinal = input.report_kind === "FINAL";
     if (input.create_backorder && (!isFinal || remainingAfter <= 0)) throw new ProductionError("สร้างงานค้างได้เมื่อจบงานโดยสินค้าดียังไม่ครบเป้าเท่านั้น");
     const materialPlan = await getMaterialPlan(base.job_no);
+    if (input.extra_materials?.length && !materialPlan) throw new ProductionError("เพิ่มวัตถุดิบได้เฉพาะงานที่มีสูตรวัตถุดิบ");
     if (getStorageDriver() === "postgres" && !materialPlan) throw new ProductionError("งานนี้ยังไม่มีสูตรวัตถุดิบ กรุณาให้ Admin ผูกสูตรก่อนเริ่มผลิต");
     if (good + defect <= 0 && !input.materials?.some(i => i.used_qty + i.scrap_qty > 0) && progress.report_count === 0) throw new ProductionError("ยังไม่มีผลผลิตให้จบงาน");
     let closeReason = input.close_reason || "";

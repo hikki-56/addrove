@@ -18,6 +18,12 @@ test("builds a slip for one report with material names, kind and non-empty reaso
   expect(JSON.stringify(report)).toBe(before);
 });
 
+test("prints the recorded name of a material added outside the recipe", () => {
+  const extra = { ...report.material_details![1], name: "วัตถุดิบทดแทน" };
+  const slip = buildProductionReportSlip(job, { ...report, material_details: [extra] });
+  expect(slip.materials[0].name).toBe(extra.name);
+});
+
 test("kind labels", () => {
   expect(reportKindLabel({ kind: "REPORT", report_kind: "PARTIAL" } as ProductionReport)).toBe("ยังทำต่อ");
   expect(reportKindLabel({ kind: "ADJUSTMENT", report_kind: "" } as ProductionReport)).toBe("ปรับปรุงยอด");

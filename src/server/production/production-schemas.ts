@@ -63,6 +63,12 @@ export const submitProductionJobsSchema = z.object({
   job_nos: z.array(z.string().trim().min(1)).min(1, "กรุณาเลือกงานที่ต้องการส่งอย่างน้อย 1 งาน"),
 });
 
+const materialUsageSchema = z.object({
+  used_qty: z.number().nonnegative().finite(),
+  scrap_qty: z.number().nonnegative().finite(),
+  scrap_cause: z.string().trim().max(500),
+});
+
 export const reportProductionSchema = z.object({
   daily_close: z.boolean().optional(),
   receipt_location_id: z.string().trim().max(100).optional(),
@@ -72,11 +78,13 @@ export const reportProductionSchema = z.object({
   })).optional(),
   material_reason: z.string().trim().max(500).optional(),
   create_backorder: z.boolean().optional(),
-  materials: z.array(z.object({
+  materials: z.array(materialUsageSchema.extend({
     item_id: z.number().int().positive(),
-    used_qty: z.number().nonnegative().finite(),
-    scrap_qty: z.number().nonnegative().finite(),
-    scrap_cause: z.string().trim().max(500),
+  })).optional(),
+  extra_materials: z.array(materialUsageSchema.extend({
+    product_id: z.string().trim().min(1),
+    location_id: z.string().trim().min(1),
+    stock_unit: z.string().trim().min(1),
   })).optional(),
   good_qty: qty,
   defect_qty: qty,
