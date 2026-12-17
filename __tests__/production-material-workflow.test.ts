@@ -674,3 +674,32 @@ test("finished goods can be received into more than one location", async () => {
     { location_id: "fg-B", qty_change: 1 },
   ]);
 });
+
+test("one job can pick a material from two shelves in the same warehouse, reserving and deducting across both", async () => {
+  const f = await fixture(12);
+  // main: 15 on raw-A + 10 on fg-A; the job needs 24, more than either shelf holds.
+  await f.repo.stockSummary.applyChanges([
+    { productId: f.main.product_id, warehouseId: 'wh-02', locationId: 'raw-A', delta: -15 },
+    { productId: f.main.product_id, warehouseId: 'wh-02', locationId: 'fg-A', delta: 10 },
+    { productId: f.shared.product_id, warehouseId: 'wh-02', locationId: 'raw-A', delta: 20 },
+  ]);
+  const one = { ...f.selection, material_locations: { [f.mainId]: 'raw-A' } };
+  await updateJob(admin, f.job.job_no, { updated_at: f.job.updated_at, bom: one, reason: '' });
+  await expect(submitJobs(admin, [f.job.job_no])).rejects.toThrow('ยังขาด');
+  const both = productionBomSelectionSchema.parse({ ...one, material_extra_locations: { [f.mainId]: ['fg-A'] } });
+  const draft = (await getJobDetail(f.job.job_no))!.job;
+  await updateJob(admin, f.job.job_no, { updated_at: draft.updated_at, bom: both, reason: '' });
+  await submitJobs(admin, [f.job.job_no]);
+  const sources = await availableMaterialSources(f.repo, [f.main.product_id]);
+  expect(sources.find(l => l.location_id === 'raw-A')?.available).toBe(0);
+  expect(sources.find(l => l.location_id === 'fg-A')?.available).toBe(1);
+  await startJob(actor, f.job.job_no);
+  await reportProduction(actor, f.job.job_no, { daily_close: true, good_qty: 12, defect_qty: 0, defect_cause: '', note: '', photo_url: '', report_kind: 'FINAL', close_reason: '', receipt_location_id: 'fg-A', idempotency_key: 'two-shelf-pickup',
+    materials: [{ item_id: f.mainId, used_qty: 24, scrap_qty: 0, scrap_cause: '' }, { item_id: f.sharedId, used_qty: 12, scrap_qty: 0, scrap_cause: '' }] });
+  expect(await query('SELECT location_id,quantity FROM stock_summary WHERE product_id=$1 ORDER BY location_id', [f.main.product_id])).toEqual([{ location_id: 'fg-A', quantity: 1 }, { location_id: 'raw-A', quantity: 0 }]);
+});
+
+test("an extra pickup shelf must hold the material in warehouse 2", async () => {
+  const f = await fixture();
+  await expect(createJobs(admin, [{ ...f.input, bom: { ...f.selection, material_locations: { [f.mainId]: 'raw-A' }, material_extra_locations: { [f.mainId]: ['raw-other'] } } }])).rejects.toThrow('จุดรับไม่มีสต็อกหรือปิดใช้งาน');
+});

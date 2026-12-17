@@ -76,9 +76,12 @@ export default function MaterialReportFields({ plan, good, defect, disabled, onC
   const materialFields = <>
     {preview.materials.map(i => {
       const expected = good > 0 ? i.stock_qty || 0 : 0;
-      const sourceId = plan.selection.material_locations?.[String(i.item_id)];
-      const source = plan.stock_locations?.find(l => l.product_id === i.product_id && l.location_id === sourceId);
-      const pickup = source && <p className="mt-1 text-xs font-semibold text-m3-primary-dark">จุดรับ: {source.location_code || source.location_name}</p>;
+      const primaryId = plan.selection.material_locations?.[String(i.item_id)];
+      const sourceNames = (primaryId ? [...new Set([primaryId, ...plan.selection.material_extra_locations?.[String(i.item_id)] || []])] : []).flatMap(id => {
+        const source = plan.stock_locations?.find(l => l.product_id === i.product_id && l.location_id === id);
+        return source ? [source.location_code || source.location_name] : [];
+      });
+      const pickup = sourceNames.length > 0 && <p className="mt-1 text-xs font-semibold text-m3-primary-dark">จุดรับ: {sourceNames.join(" + ")}</p>;
       if (dailyClose) return <div key={i.item_id} role="group" aria-label={`วัตถุดิบ ${i.sku}`} className="space-y-2 rounded-xl border border-[rgba(145,158,171,0.2)] bg-white p-3">
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1"><p className="text-sm font-semibold">{i.name || i.sku}</p><p className="mt-1 text-xs text-m3-grey-500">{i.sku} · ใช้ {expected} {i.stock_unit}</p>{pickup}</div>

@@ -9,7 +9,7 @@ import { previewProductionBom, isValidProductionStockQuantity, productionMainCap
 import { listProductionBoms } from "@/server/production/production-bom.service";
 import { ProductionError } from "@/server/production/production-error";
 import { getProductionMaterialWarehouseId, scopeProductionMaterials } from "@/server/production/production-warehouse";
-import { availableMaterialSources, readMaterialStockLocations, resolveMaterialSources } from "./production-material-sources.service";
+import { availableMaterialSources, pickupLocationIds, readMaterialStockLocations, resolveMaterialSources } from "./production-material-sources.service";
 
 const round = (n: number) => Math.round(n * 1000) / 1000;
 const enabled = () => getStorageDriver() === "postgres";
@@ -26,7 +26,7 @@ export async function attachMaterialPlans(jobs: ProductionJob[]): Promise<void> 
   }
   const productIds = [...new Set(jobs.flatMap(j => j.material_plan?.snapshot.items.map(i => i.product_id) || []))];
   if (!productIds.length) return;
-  const locations = await readMaterialStockLocations(productIds, jobs.flatMap(j => Object.values(j.material_plan?.selection.material_locations || {})));
+  const locations = await readMaterialStockLocations(productIds, jobs.flatMap(j => [...Object.values(j.material_plan?.selection.material_locations || {}), ...Object.values(j.material_plan?.selection.material_extra_locations || {}).flat()]));
   for (const j of jobs) {
     if (!j.material_plan) continue;
     const materials = new Set(j.material_plan.snapshot.items.map(i => i.product_id));
@@ -98,22 +98,31 @@ export async function reserveJobMaterials(repo: IStockRepository, job: Pick<Prod
   }
 }
 
-/** A chosen pickup point is binding: never substitute another shelf silently. */
+/** Chosen pickup points are binding: never substitute an unselected shelf silently. */
 async function materialSourceLimits(repo: IStockRepository, items: Array<{ item_id: number; product_id: string; sku: string; quantity: number }>, selection: ProductionBomSelection, jobNo: string, strict: boolean) {
-  const demands = new Map<string, { product_id: string; location_id: string; sku: string; quantity: number }>();
+  const demands = new Map<string, { product_id: string; location_ids: string[]; sku: string; quantity: number }>();
   for (const item of items) {
-    const locationId = selection.material_locations?.[String(item.item_id)];
-    if (!locationId || item.quantity <= 0) continue;
-    const key = `${item.product_id}\0${locationId}`, previous = demands.get(key);
-    demands.set(key, { product_id: item.product_id, location_id: locationId, sku: item.sku, quantity: round((previous?.quantity || 0) + item.quantity) });
+    const locationIds = pickupLocationIds(selection, item.item_id);
+    if (!locationIds.length || item.quantity <= 0) continue;
+    const key = JSON.stringify([item.product_id, locationIds]), previous = demands.get(key);
+    demands.set(key, { product_id: item.product_id, location_ids: locationIds, sku: item.sku, quantity: round((previous?.quantity || 0) + item.quantity) });
   }
   const limits = new Map<string, number>();
   if (!demands.size) return limits;
-  const sources = await availableMaterialSources(repo, [...new Set(items.map(i => i.product_id))], jobNo, [...demands.values()].map(d => d.location_id));
-  for (const demand of demands.values()) {
-    const source = sources.find(l => l.product_id === demand.product_id && l.location_id === demand.location_id);
-    const available = source?.available || 0;
-    if (strict && available < demand.quantity) throw new ProductionError(`${demand.sku}: จุดรับ ${source?.location_code || demand.location_id} พร้อมใช้ ${available} ต้องการ ${demand.quantity} · ยังขาด ${round(demand.quantity - available)}`);
+  const sources = await availableMaterialSources(repo, [...new Set(items.map(i => i.product_id))], jobNo, [...demands.values()].flatMap(d => d.location_ids));
+  const taken = new Map<string, number>();
+  for (const demand of [...demands.values()].sort((a, b) => a.location_ids.length - b.location_ids.length)) {
+    let available = 0, needed = demand.quantity;
+    for (const id of demand.location_ids) {
+      const key = `${demand.product_id}\0${id}`, used = taken.get(key) || 0;
+      const free = Math.max(0, round((sources.find(l => l.product_id === demand.product_id && l.location_id === id)?.available || 0) - used));
+      const take = Math.min(free, needed);
+      taken.set(key, round(used + take));
+      needed = round(needed - take);
+      available = round(available + free);
+    }
+    const names = demand.location_ids.map(id => sources.find(l => l.product_id === demand.product_id && l.location_id === id)?.location_code || id).join(" + ");
+    if (strict && available < demand.quantity) throw new ProductionError(`${demand.sku}: จุดรับ ${names} พร้อมใช้ ${available} ต้องการ ${demand.quantity} · ยังขาด ${round(demand.quantity - available)}`);
     limits.set(demand.product_id, Math.min(limits.get(demand.product_id) ?? 1, available / demand.quantity));
   }
   return limits;
@@ -232,11 +241,27 @@ export async function postMaterialReport(repo: IStockRepository, job: Production
   const doc: Document = { document_id: `doc-${report.report_id}`, document_no: `${job.job_no}-R${report.report_no}`, document_type: report.good_qty > 0 ? "RECEIVE" : "ISSUE", reference_no: job.job_no,
     document_date: report.reported_at.slice(0, 10), status: "POSTED", note: JSON.stringify({ kind: "PRODUCTION_RESULT", job_no: job.job_no, report_id: report.report_id, bom_id: plan.snapshot.bom_id }), created_by: actorId, created_at: report.reported_at };
   await repo.documents.create(doc);
-  for (const i of details) {
+  // Single-shelf items first, so a multi-shelf item cannot drain their only source.
+  const sourceCount = (itemId: number) => pickupLocationIds(plan.selection, itemId).length;
+  for (const i of [...details].sort((a, b) => sourceCount(a.item_id) - sourceCount(b.item_id))) {
     if (i.total_qty === 0) continue;
-    const sourceId = plan.selection.material_locations?.[String(i.item_id)];
-    if (!sourceId && !repo.stockSummary.allocateTransferSources) throw new ProductionError("ระบบจัดสรรวัตถุดิบจากตำแหน่งเก็บยังไม่พร้อม");
-    const allocations = sourceId ? [{ location_id: sourceId, qty: i.total_qty }] : await repo.stockSummary.allocateTransferSources!(i.product_id, i.warehouse_id, i.total_qty, "");
+    const sourceIds = pickupLocationIds(plan.selection, i.item_id);
+    if (!sourceIds.length && !repo.stockSummary.allocateTransferSources) throw new ProductionError("ระบบจัดสรรวัตถุดิบจากตำแหน่งเก็บยังไม่พร้อม");
+    let allocations: Array<{ location_id: string; qty: number }>;
+    if (sourceIds.length > 1) {
+      const sources = await availableMaterialSources(repo, [i.product_id], job.job_no, sourceIds);
+      allocations = [];
+      let needed = i.total_qty;
+      for (const id of sourceIds) {
+        const take = Math.min(sources.find(l => l.location_id === id)?.available || 0, needed);
+        if (take <= 0) continue;
+        allocations.push({ location_id: id, qty: take });
+        needed = round(needed - take);
+      }
+      if (needed > 0) throw new ProductionError(`${i.sku}: จุดรับที่เลือกไว้พร้อมใช้ไม่พอ ยังขาด ${needed}`);
+    } else {
+      allocations = sourceIds.length ? [{ location_id: sourceIds[0], qty: i.total_qty }] : await repo.stockSummary.allocateTransferSources!(i.product_id, i.warehouse_id, i.total_qty, "");
+    }
     await repo.stockSummary.applyChanges(allocations.map(a => ({ productId: i.product_id, warehouseId: i.warehouse_id, locationId: a.location_id, delta: -a.qty })));
     await repo.movements.batchCreate(allocations.map(a => ({ document_id: doc.document_id, product_id: i.product_id, warehouse_id: i.warehouse_id, location_id: a.location_id, qty_change: -a.qty, movement_type: "ISSUE", idempotency_key: `mfg-${report.report_id}-${i.item_id}-${a.location_id}`, created_by: actorId })));
   }

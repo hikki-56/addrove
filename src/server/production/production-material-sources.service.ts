@@ -5,6 +5,12 @@ import type { ProductionBomFormula, ProductionBomSelection, ProductionMaterialSt
 import { getProductionMaterialWarehouseId } from "./production-warehouse";
 import { ProductionError } from "./production-error";
 
+/** Saved pickup points of one recipe item, in the order stock is drawn from them. */
+export function pickupLocationIds(selection: ProductionBomSelection, itemId: number | string): string[] {
+  const primary = selection.material_locations?.[String(itemId)];
+  return primary ? [...new Set([primary, ...selection.material_extra_locations?.[String(itemId)] || []])] : [];
+}
+
 export async function readMaterialStockLocations(productIds: string[], selectedIds: string[] = []): Promise<ProductionMaterialStockLocation[]> {
   if (!productIds.length) return [];
   const warehouseId = await getProductionMaterialWarehouseId();
@@ -29,19 +35,43 @@ export async function availableMaterialSources(repo: IStockRepository, productId
       WHERE r.warehouse_id=$1 AND r.product_id=ANY($2::text[]) AND r.job_no<>$3`, [warehouseId, productIds, excludeJob]),
     getReservedEntries(repo),
   ]);
-  return locations.map(location => {
-    let reserved = outbound.filter(r => r.product_id === location.product_id).reduce((n, r) => n + r.qty, 0);
-    for (const row of reservations.filter(r => r.product_id === location.product_id)) {
-      const items = row.snapshot.items.filter(i => i.product_id === location.product_id);
-      if (!items.length || items.some(i => !row.selection.material_locations?.[String(i.item_id)])) {
-        reserved += Number(row.quantity);
-        continue;
-      }
-      const weight = (i: typeof items[number]) => i.qty * (1 + i.waste_percentage / 100) * (i.unit === i.stock_unit ? 1 : row.selection.material_factors?.[String(i.item_id)] || 0);
-      const total = items.reduce((n, i) => n + weight(i), 0);
-      const here = items.filter(i => row.selection.material_locations?.[String(i.item_id)] === location.location_id).reduce((n, i) => n + weight(i), 0);
-      if (here > 0) reserved += total > 0 ? Math.ceil((Number(row.quantity) * here / total - 1e-8) * 1000) / 1000 : Number(row.quantity);
+  const key = (productId: string, locationId: string) => `${productId}\0${locationId}`;
+  const held = new Map<string, number>(), everywhere = new Map<string, number>();
+  const hold = (productId: string, ids: string[], qty: number) => {
+    let left = qty;
+    ids.forEach((id, index) => {
+      const k = key(productId, id), used = held.get(k) || 0;
+      // Fill each shelf in turn; whatever does not fit stays on the last one.
+      const room = locations.find(l => l.product_id === productId && l.location_id === id)?.quantity || 0;
+      const take = index === ids.length - 1 ? left : Math.min(left, Math.max(0, room - used));
+      held.set(k, used + take);
+      left -= take;
+    });
+  };
+  const split: Array<{ product_id: string; ids: string[]; qty: number }> = [];
+  for (const row of reservations) {
+    const items = row.snapshot.items.filter(i => i.product_id === row.product_id);
+    if (!items.length || items.some(i => !pickupLocationIds(row.selection, i.item_id).length)) {
+      everywhere.set(row.product_id, (everywhere.get(row.product_id) || 0) + Number(row.quantity));
+      continue;
     }
+    const weight = (i: typeof items[number]) => i.qty * (1 + i.waste_percentage / 100) * (i.unit === i.stock_unit ? 1 : row.selection.material_factors?.[String(i.item_id)] || 0);
+    const total = items.reduce((n, i) => n + weight(i), 0);
+    const groups = new Map<string, { ids: string[]; weight: number }>();
+    for (const i of items) {
+      const ids = pickupLocationIds(row.selection, i.item_id), k = JSON.stringify(ids);
+      groups.set(k, { ids, weight: (groups.get(k)?.weight || 0) + weight(i) });
+    }
+    for (const group of groups.values()) {
+      if (total > 0 && group.weight <= 0) continue;
+      split.push({ product_id: row.product_id, ids: group.ids, qty: total > 0 ? Math.ceil((Number(row.quantity) * group.weight / total - 1e-8) * 1000) / 1000 : Number(row.quantity) });
+    }
+  }
+  // Single-shelf claims first, so multi-shelf jobs spill around them.
+  for (const claim of split.sort((a, b) => a.ids.length - b.ids.length)) hold(claim.product_id, claim.ids, claim.qty);
+  return locations.map(location => {
+    const reserved = outbound.filter(r => r.product_id === location.product_id).reduce((n, r) => n + r.qty, 0)
+      + (everywhere.get(location.product_id) || 0) + (held.get(key(location.product_id, location.location_id)) || 0);
     return { ...location, available: Math.max(0, Math.round((location.quantity - reserved) * 1000) / 1000) };
   });
 }
@@ -56,6 +86,8 @@ export async function resolveMaterialSources(formula: ProductionBomFormula, sele
     if (chosen[id] && !sources.some(l => l.location_id === chosen[id])) throw new ProductionError(`${item.sku}: จุดรับไม่มีสต็อกหรือปิดใช้งาน กรุณาเลือกใหม่`);
     if (!chosen[id] && sources.length === 1) chosen[id] = sources[0].location_id;
     if (!chosen[id] && sources.length > 1) throw new ProductionError(`${item.sku}: เลือกจุดรับวัตถุดิบ`);
+    if (selection.material_extra_locations?.[id]?.some(extra => !sources.some(l => l.location_id === extra))) throw new ProductionError(`${item.sku}: จุดรับไม่มีสต็อกหรือปิดใช้งาน กรุณาเลือกใหม่`);
   }
+  if (Object.keys(selection.material_extra_locations || {}).some(id => !formula.items.some(i => String(i.item_id) === id))) throw new ProductionError("จุดรับวัตถุดิบไม่ตรงกับสูตร กรุณาเลือกใหม่");
   return { ...selection, material_locations: chosen };
 }

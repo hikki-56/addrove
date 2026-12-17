@@ -105,6 +105,7 @@ export default function BomPlanFields({ productId, targetQty, value, savedPlan, 
   const missingSource = !loading && !sourcesLoading && !disabled && formula?.items.find(i => {
     const matches = sources.filter(l => l.product_id === i.product_id);
     const chosen = value?.material_locations?.[String(i.item_id)];
+    if (value?.material_extra_locations?.[String(i.item_id)]?.some(id => !matches.some(l => l.location_id === id))) return true;
     return chosen ? !matches.some(l => l.location_id === chosen) : matches.length > 1;
   });
   const validation = !productId ? null : managing ? "กรุณาบันทึกหรือยกเลิกการแก้สูตรก่อนเพิ่มงานผลิต" : savingRoles ? "กำลังบันทึกประเภทวัตถุดิบ…" : error || sourcesError || (!formula ? loading ? "กำลังดึงวัตถุดิบตามสูตรของสินค้า…" : "สินค้านี้ยังไม่มีสูตร กดเพิ่มสูตรเพื่อเริ่มต้น" : preview?.issues[0] || (sourcesLoading ? "กำลังโหลดจุดรับ…" : missingSource ? `${missingSource.sku}: เลือกจุดรับวัตถุดิบ` : null));
@@ -206,7 +207,14 @@ export default function BomPlanFields({ productId, targetQty, value, savedPlan, 
         const stock = availability?.materials.find(m => m.item_id === i.item_id);
         const pickupLocations = sources.filter(l => l.product_id === i.product_id);
         const pickupId = value?.material_locations?.[String(i.item_id)] || "";
-        const solePickup = pickupLocations.length === 1 && (!pickupId || pickupId === pickupLocations[0].location_id);
+        const extraIds = value?.material_extra_locations?.[String(i.item_id)] ?? [];
+        const solePickup = pickupLocations.length === 1 && !extraIds.length && (!pickupId || pickupId === pickupLocations[0].location_id);
+        const setExtras = (ids: string[], primary = pickupId) => onChange({ ...value!,
+          material_locations: { ...value?.material_locations, [String(i.item_id)]: primary },
+          material_extra_locations: { ...value?.material_extra_locations, [String(i.item_id)]: ids.filter(id => id !== primary) },
+        }, formula.unit);
+        const unusedPickups = pickupLocations.filter(l => l.location_id !== pickupId && !extraIds.includes(l.location_id));
+        const pickupTotal = pickupLocations.filter(l => l.location_id === pickupId || extraIds.includes(l.location_id)).reduce((n, l) => n + (l.available ?? l.quantity), 0);
         return <div key={i.item_id} role="group" aria-label={`วัตถุดิบ ${i.sku}`} className="rounded-lg bg-white px-3 py-2.5 text-sm text-m3-grey-800 shadow-[0_0_0_1px_rgba(145,158,171,0.16)]">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <p className="min-w-0 flex-1 font-semibold">{i.sku} · {i.name}</p>
@@ -228,13 +236,27 @@ export default function BomPlanFields({ productId, targetQty, value, savedPlan, 
           })}
           {i.product_id && <div className="mt-2">
             {sourcesLoading ? <p className="text-xs text-m3-grey-500">กำลังโหลดจุดรับ…</p> : sourcesError ? <p className="text-xs text-m3-error-dark">โหลดจุดรับไม่สำเร็จ</p> : solePickup ? <p className="text-sm font-semibold">จุดรับ: {pickupLocations[0].location_code || pickupLocations[0].location_name}</p>
-              : pickupLocations.length ? <label className="block text-xs font-semibold">จุดรับวัตถุดิบ
+              : pickupLocations.length ? <div className="space-y-2"><label className="block text-xs font-semibold">จุดรับวัตถุดิบ
                 <select aria-label={`จุดรับวัตถุดิบ ${i.sku}`} disabled={disabled || savingRoles} value={pickupLocations.some(l => l.location_id === pickupId) ? pickupId : ""}
-                  onChange={e => onChange({ ...value!, material_locations: { ...value?.material_locations, [String(i.item_id)]: e.target.value } }, formula.unit)} className={`mt-1 h-10 ${m3Cls.input}`}>
+                  onChange={e => setExtras(extraIds, e.target.value)} className={`mt-1 h-10 ${m3Cls.input}`}>
                   <option value="" disabled>เลือกจุดรับ</option>
                   {pickupLocations.map(l => <option key={l.location_id} value={l.location_id}>{l.location_code || l.location_name} · พร้อมใช้ {l.available ?? l.quantity} {i.stock_unit}</option>)}
                 </select>
-              </label> : <p className="text-xs text-m3-grey-500">จุดรับ: ไม่มีสต็อก</p>}
+              </label>
+              {extraIds.map(id => {
+                const l = pickupLocations.find(l => l.location_id === id);
+                return <div key={id} className="flex items-center gap-2">
+                  <p className="min-w-0 flex-1 rounded-lg bg-m3-grey-100 px-3 py-2 text-sm">+ {l ? `${l.location_code || l.location_name} · พร้อมใช้ ${l.available ?? l.quantity} ${i.stock_unit}` : "จุดรับนี้ไม่มีสต็อกแล้ว กรุณานำออก"}</p>
+                  <button type="button" aria-label={`นำจุดรับ ${l?.location_code || l?.location_name || id} ออก`} disabled={disabled || savingRoles} onClick={() => setExtras(extraIds.filter(x => x !== id))} className="h-10 w-10 shrink-0 rounded-lg text-lg font-bold text-m3-grey-600 hover:bg-m3-grey-100 disabled:text-m3-grey-400">×</button>
+                </div>;
+              })}
+              {pickupLocations.some(l => l.location_id === pickupId) && unusedPickups.length > 0 && <select aria-label={`เพิ่มจุดรับ ${i.sku}`} disabled={disabled || savingRoles} value=""
+                onChange={e => setExtras([...extraIds, e.target.value])} className={`h-10 ${m3Cls.input}`}>
+                <option value="" disabled>+ เลือกจุดรับเพิ่ม</option>
+                {unusedPickups.map(l => <option key={l.location_id} value={l.location_id}>{l.location_code || l.location_name} · พร้อมใช้ {l.available ?? l.quantity} {i.stock_unit}</option>)}
+              </select>}
+              {extraIds.length > 0 && <p className="text-xs text-m3-grey-600">รวมพร้อมใช้ <strong className="tabular-nums">{Math.round(pickupTotal * 1000) / 1000}</strong> {i.stock_unit} · ตัดจากจุดแรกก่อน ไม่พอค่อยตัดจุดถัดไป</p>}
+              </div> : <p className="text-xs text-m3-grey-500">จุดรับ: ไม่มีสต็อก</p>}
           </div>}
           {stock && <p className={stock.shortage ? "text-xs font-bold text-m3-error-dark" : "text-xs text-m3-grey-600"}>พร้อมใช้ {stock.available} {i.stock_unit}{stock.shortage ? ` · ขาด ${stock.shortage}` : ""}</p>}
         </div>;

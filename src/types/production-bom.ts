@@ -36,6 +36,8 @@ export interface ProductionBomSelection {
   material_roles?: Record<string, 0 | 1>;
   /** Pickup location per recipe item, saved with the job rather than the master BOM. */
   material_locations?: Record<string, string>;
+  /** Further pickup locations in the same warehouse, drawn in order after `material_locations`. */
+  material_extra_locations?: Record<string, string[]>;
   revision?: string;
   all_materials_confirmed?: boolean;
 }
