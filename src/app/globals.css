@@ -421,6 +421,15 @@ html {
   -webkit-text-size-adjust: 100%;
 }
 
+/* ขนาดตัวอักษรที่ผู้ใช้เลือก (FontSizePicker) — ทุกขนาดที่เป็น rem ขยายตาม
+   ตอนพิมพ์ใช้ 100% เสมอ เพื่อให้ป้าย/บัตร/QR ออกขนาดเดิม */
+html[data-font-size="sm"] { font-size: 90%; }
+html[data-font-size="lg"] { font-size: 112.5%; }
+html[data-font-size="xl"] { font-size: 125%; }
+@media print {
+  html[data-font-size] { font-size: 100% !important; }
+}
+
 body {
   font-family: var(--font-thai), "Noto Sans Thai", "Inter", sans-serif;
   /* ข้อความที่ไม่ได้ระบุขนาด (สืบทอดจาก body) ตามสเกลของ tier ปัจจุบัน

@@ -1,6 +1,7 @@
 "use client";
 
 import { userInitials } from "@/components/ui/user-initials";
+import FontSizePicker from "@/components/layout/FontSizePicker";
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -261,6 +262,9 @@ export default function DashboardHeader({
       </div>
       <div className="px-2 pb-2">
         <span className="m3-label m3-label-primary">{roleLabel[user.role]}</span>
+      </div>
+      <div className="border-t border-dashed border-m3-divider px-2 pb-3 pt-3">
+        <FontSizePicker />
       </div>
       <div className="border-t border-dashed border-m3-divider pt-2">
         <button
