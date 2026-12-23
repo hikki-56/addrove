@@ -24,6 +24,7 @@
     "@tanstack/react-table": "^8.21.3",
     "@vercel/analytics": "^2.0.1",
     "@vercel/speed-insights": "^2.0.0",
+    "barcode-detector": "^3.2.6",
     "bcryptjs": "^3.0.3",
     "googleapis": "^173.0.0",
     "html5-qrcode": "^2.3.8",

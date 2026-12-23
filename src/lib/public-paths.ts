@@ -4,7 +4,7 @@
 
 const PUBLIC_PAGES = new Set(["/", "/login", "/employee-login", "/admin-login", "/warehouses/qr", "/count-entry", "/api/count-entry"]);
 const PUBLIC_PREFIXES = ["/api/auth", "/api/system", "/_next"];
-const STATIC_FILE = /\.(?:png|jpe?g|gif|svg|webp|avif|ico|css|js|map|txt|xml|webmanifest|woff2?|ttf|otf)$/i;
+const STATIC_FILE = /\.(?:png|jpe?g|gif|svg|webp|avif|ico|css|js|map|txt|xml|webmanifest|woff2?|ttf|otf|wasm)$/i;
 
 export function isPublicPath(pathname: string): boolean {
   if (PUBLIC_PAGES.has(pathname)) return true;
