@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { SolarClipboardList, SolarInboxIn } from "@/components/icons";
 import { M3ErrorBanner } from "@/components/ui/m3";
 import { errorText, getCount, sendCount } from "@/app/(dashboard)/stock-counts/_lib/count-client";
+import { countEntryUrl } from "@/app/(dashboard)/stock-counts/_lib/count-ui";
 import { readReferenceFile } from "@/app/(dashboard)/stock-counts/_lib/reference-file";
 import type { CountReferenceFile } from "@/types/count-round";
 
@@ -22,7 +23,7 @@ export default function ReferenceUpload({ warehouse, name, onImported, onReferen
       const [{ path }, encoder] = await Promise.all([
         getCount<{ path: string }>({ warehouse, invite: "1" }), import("qrcode"),
       ]);
-      const url = new URL(path, window.location.origin).href;
+      const url = countEntryUrl(path, window.location.origin);
       setQr({ url, image: await encoder.toDataURL(url, { width: 512, margin: 4 }) });
     } catch (e) { setError(errorText(e)); } finally { setQrBusy(false); }
   }

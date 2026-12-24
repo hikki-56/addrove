@@ -3,7 +3,33 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import * as XLSX from "xlsx";
 import { downloadCounts } from "@/app/(dashboard)/stock-counts/_lib/count-client";
-import { formatSavedNotice } from "@/app/(dashboard)/stock-counts/_lib/count-ui";
+import { countEntryUrl, formatSavedNotice } from "@/app/(dashboard)/stock-counts/_lib/count-ui";
+
+describe("count entry QR and link", () => {
+  const invitePath = "/count-entry?warehouse=wh-06&invite=test_invite-123";
+  const deployment = "https://stock-example-team.vercel.app";
+
+  afterEach(() => { jest.restoreAllMocks(); });
+
+  it("uses the public domain for a protected production deployment and preserves the signed invite", () => {
+    jest.replaceProperty(process, "env", { ...process.env, NEXT_PUBLIC_APP_URL: deployment });
+    expect(countEntryUrl(invitePath, deployment, "production")).toBe(`https://addrove.vercel.app${invitePath}`);
+  });
+
+  it("prefers the configured public domain when the admin opened a deployment URL", () => {
+    const domain = "https://stock.example.com";
+    jest.replaceProperty(process, "env", { ...process.env, NEXT_PUBLIC_APP_URL: domain });
+    expect(countEntryUrl(invitePath, deployment, "production")).toBe(domain + invitePath);
+  });
+
+  it.each([
+    ["production", "https://stock.example.com"],
+    ["preview", deployment],
+    ["development", "http://192.168.1.54:3000"],
+  ])("keeps invites on their own %s origin %s", (environment, origin) => {
+    expect(countEntryUrl(invitePath, origin, environment)).toBe(origin + invitePath);
+  });
+});
 
 it("formats the saved-count notice with กล่อง/ชิ้น and without แพ็ก", () => {
   expect(formatSavedNotice({ sku: "SD-45", shelf_code: "1K14-2A", quantity: 26, base_unit: "ชิ้น" }))
