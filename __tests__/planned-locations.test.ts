@@ -9,6 +9,8 @@ jest.mock("@/server/repositories/postgres/database", () => ({
 }));
 
 let db: PGlite;
+const liveLocations = async () => (await db.query("SELECT * FROM locations ORDER BY location_id")).rows;
+let initialLocations: Awaited<ReturnType<typeof liveLocations>>;
 const migrationsDir = path.join(__dirname, "../supabase/migrations");
 const migration = fs.readFileSync(path.join(migrationsDir, "20261111015526_planned_locations.sql"), "utf8");
 const insert = `INSERT INTO planned_locations
@@ -27,7 +29,10 @@ beforeAll(async () => {
         await db.query("INSERT INTO warehouses(warehouse_id,warehouse_code,warehouse_name) VALUES($1,$2,$3)",
             [`wh-0${number}`, `WH-${number}`, `Warehouse ${number}`]);
     }
-    await db.exec("INSERT INTO locations(location_id,warehouse_id,location_code) VALUES('legacy-location','wh-06','OLD-OFFICE')");
+    await db.exec(`INSERT INTO locations(location_id,warehouse_id,location_code) VALUES
+        ('legacy-location','wh-06','OLD-OFFICE'), ('office-location','wh-06','OFFICE')`);
+    // Include the rooms automatically created for warehouse 5 in the unchanged live catalogue.
+    initialLocations = await liveLocations();
 }, 30000);
 
 afterEach(async () => {
@@ -46,21 +51,20 @@ test("the barcode catalogue reads only planned rows and filters actual warehouse
     expect((await getPlannedLocations(["wh-6"])).map(row => row.location_code)).toEqual(["K6-22-AL1", "K6-31-BL3"]);
     expect(await getPlannedLocations([])).toEqual([]);
     expect((await db.query("SELECT * FROM planned_locations ORDER BY location_code")).rows).toEqual(before);
-    expect((await db.query("SELECT location_code FROM locations")).rows).toEqual([{ location_code: "OLD-OFFICE" }]);
+    expect(await liveLocations()).toEqual(initialLocations);
     expect((await db.query("SELECT * FROM stock_movements")).rows).toEqual([]);
 });
 
 test("migration starts empty and replay preserves planned and current location data", async () => {
     expect((await db.query("SELECT * FROM planned_locations")).rows).toEqual([]);
     const planned = (await db.query(insert, ["wh-06", "K6", 22, "A", 1])).rows;
-    const current = (await db.query("SELECT * FROM locations")).rows;
+    const current = await liveLocations();
     const stock = (await db.query("SELECT * FROM stock_summary")).rows;
     await db.exec(migration);
     expect((await db.query("SELECT * FROM planned_locations")).rows).toEqual(planned);
-    expect((await db.query("SELECT * FROM locations")).rows).toEqual(current);
+    expect(await liveLocations()).toEqual(current);
     expect((await db.query("SELECT * FROM stock_summary")).rows).toEqual(stock);
-    expect(current).toHaveLength(1);
-    expect(current[0]).toMatchObject({ location_code: "OLD-OFFICE" });
+    expect(current.filter(row => row.warehouse_id === "wh-06").map(row => row.location_code)).toEqual(["OLD-OFFICE", "OFFICE"]);
 });
 
 test("supports every warehouse, side and shelf, and derives the office example", async () => {
@@ -73,7 +77,7 @@ test("supports every warehouse, side and shelf, and derives the office example",
         }
     }
     expect((await db.query("SELECT * FROM planned_locations")).rows).toHaveLength(54);
-    expect((await db.query("SELECT location_code FROM locations")).rows).toEqual([{ location_code: "OLD-OFFICE" }]);
+    expect(await liveLocations()).toEqual(initialLocations);
     expect((await db.query("SELECT * FROM stock_summary")).rows).toEqual([]);
     expect((await db.query("SELECT * FROM stock_movements")).rows).toEqual([]);
 });
