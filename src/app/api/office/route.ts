@@ -4,7 +4,7 @@ import { getAuthSession } from "@/server/auth-session";
 import { createActorFromSession, authorize, isAuthorized, PERMISSIONS, SecurityError } from "@/server/security";
 import { getRepository } from "@/server/repositories";
 import { successResponse, unauthorizedResponse, forbiddenResponse, hasWarehouseAccess } from "@/server/api-response";
-import { getOfficeSetup, getOfficeProducts, getOfficeHistory, getOfficeShelfDestinations, resolveOfficeShelf, transferToOffice, OfficeTransferSchema } from "@/server/services/office.service";
+import { getOfficeSetup, getOfficeProducts, getOfficeHistory, getOfficeDestinations, resolveOfficeShelf, transferToOffice, OfficeTransferSchema } from "@/server/services/office.service";
 import { mapStockErrorToResponse } from "@/server/services/stock/stock-error-mapper";
 import { StockNotFoundError, StockValidationError } from "@/server/services/stock/stock-errors";
 import { moveStock } from "@/server/services/stock/move-stock";
@@ -35,7 +35,7 @@ export async function GET(req: NextRequest) {
       }
       const canMove = isAuthorized(actor, PERMISSIONS.STOCK_MOVE, officeId);
       const [products, shelves] = await Promise.all([
-        getOfficeProducts(repo, officeId, false, hasOfficeInventoryBarcode), canMove ? getOfficeShelfDestinations(officeId) : [],
+        getOfficeProducts(repo, officeId, false, hasOfficeInventoryBarcode), canMove ? getOfficeDestinations(officeId, setup.locations) : [],
       ]);
       return successResponse({
         products, canMove, canAdd: canAddOfficeStock(actor, officeId),
@@ -116,11 +116,11 @@ export const PATCH = withStorageRequest(async (req: NextRequest) => {
     if (!actor) return unauthorizedResponse();
     authorize(actor, PERMISSIONS.OFFICE_VIEW);
     const repo = getRepository();
-    const { office } = await getOfficeSetup(repo);
+    const { office, locations } = await getOfficeSetup(repo);
     if (!office) throw new StockNotFoundError("ยังไม่มีออฟฟิศที่เปิดใช้งาน");
     authorize(actor, PERMISSIONS.STOCK_MOVE, office.warehouse_id);
     const input = LocationChangeSchema.parse(await req.json().catch(() => null));
-    const destination = await resolveOfficeShelf(repo, office.warehouse_id, input.to_location_id);
+    const destination = await resolveOfficeShelf(repo, office.warehouse_id, locations, input.to_location_id);
     const [product, source] = await Promise.all([
       repo.products.findById(input.product_id), repo.locations.findById(input.from_location_id),
     ]);

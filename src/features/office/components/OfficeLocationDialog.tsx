@@ -1,11 +1,12 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { v4 as uuid } from "uuid";
+import { feedbackError, feedbackSuccess } from "@/client/feedback";
 import BarcodeScanInput from "@/components/scanner/BarcodeScanInput";
 import CameraBarcodeScannerModal from "@/components/ui/CameraBarcodeScannerModal";
 import { todayBangkokIsoDate } from "@/lib/express-status-utils";
-import { hasOfficeInventoryBarcode } from "@/lib/office";
+import { findOfficeLocation, hasOfficeInventoryBarcode, OFFICE_LOCATION_CODE } from "@/lib/office";
 import type { OfficeInventory, OfficeProduct, OfficeScanPreview, OfficeScanResult } from "@/types/office";
 import { OfficeDialog, OfficeError, OfficeProductIdentity, officeNumber, officeRequest } from "./OfficeUi";
 
@@ -30,13 +31,19 @@ export default function OfficeLocationDialog({ inventory, onClose, onSaved, onSc
   const [notice, setNotice] = useState("");
   const scanAttempt = useRef({ signature: "", key: "" });
   const pending = useRef(false);
+  const scanInput = useRef<HTMLInputElement>(null);
   const attempt = useRef<{ payload: string; key: string; date: string } | null>(null);
   const sources = inventory.products.filter(item => item.barcode === barcode);
   const source = sources.find(item => JSON.stringify([item.product_id, item.location_id]) === sourceKey);
   const destinations = inventory.locations.filter(location => location.location_id !== source?.location_id);
-  const destination = destinations.find(location => location.planned_location_id === destinationId);
+  const destination = destinations.find(location => location.location_id === destinationId);
+
+  useEffect(() => {
+    if (!camera) scanInput.current?.focus();
+  }, [camera, barcode, sourceKey]);
 
   function selectPositions(code: string, matches: OfficeProduct[]) {
+    setInput("");
     setBarcode(code);
     const only = matches.length === 1 ? matches[0] : null;
     setSourceKey(only ? JSON.stringify([only.product_id, only.location_id]) : "");
@@ -86,14 +93,28 @@ export default function OfficeLocationDialog({ inventory, onClose, onSaved, onSc
 
   function resetScan() {
     setBarcode(""); setAddition(null); setInput(""); setNotice(""); setError("");
+    setSourceKey(""); setDestinationId("");
     scanAttempt.current = { signature: "", key: "" };
+  }
+
+  function scanDestination(raw: string, playSound = false) {
+    if (pending.current) return;
+    const code = raw.trim();
+    const match = source && findOfficeLocation(destinations, code);
+    setCamera(false);
+    setInput("");
+    setDestinationId(match?.location_id ?? "");
+    setError(match ? "" : code.toUpperCase() === source?.location_code.trim().toUpperCase()
+      ? "ตำแหน่งปลายทางต้องต่างจากตำแหน่งปัจจุบัน"
+      : `ไม่พบตำแหน่ง ${code} ในออฟฟิศ`);
+    if (playSound) (match ? feedbackSuccess : feedbackError)();
   }
 
   async function save() {
     if (pending.current || !source || !destination) return;
     const quantity = Number(qty);
     if (!(quantity > 0 && quantity <= source.quantity)) return;
-    const payload = { product_id: source.product_id, from_location_id: source.location_id, to_location_id: destination.planned_location_id, qty: quantity };
+    const payload = { product_id: source.product_id, from_location_id: source.location_id, to_location_id: destination.planned_location_id ?? destination.location_id, qty: quantity };
     const signature = JSON.stringify(payload);
     if (attempt.current?.payload !== signature) {
       attempt.current = { payload: signature, key: uuid(), date: todayBangkokIsoDate() };
@@ -141,16 +162,16 @@ export default function OfficeLocationDialog({ inventory, onClose, onSaved, onSc
         </div>
       </form> : !barcode ? <>
         <label htmlFor="office-location-barcode" className="mb-2 block">สแกนบาร์โค้ดสินค้า</label>
-        <BarcodeScanInput id="office-location-barcode" value={input} onChange={setInput} onScanSubmit={scan}
+        <BarcodeScanInput id="office-location-barcode" inputRef={scanInput} value={input} onChange={setInput} onScanSubmit={scan}
           placeholder="บาร์โค้ดสินค้า 8 หรือ 13 หลัก" isProcessing={saving} onOpenScannerModal={() => setCamera(true)} />
         {inventory.canAdd && <p className="office-caption mt-2">{saving ? "กำลังตรวจสอบสินค้า…" : "หากไม่พบสินค้าในออฟฟิศ คุณสามารถตรวจสอบและกดเพิ่มได้ที่นี่"}</p>}
-      </> : <form className="grid gap-4" onSubmit={event => { event.preventDefault(); void save(); }}>
+      </> : <div className="grid gap-4">
         {source && <OfficeProductIdentity item={source} />}
         {sources.length === 1 && source
           ? <p>ตำแหน่งปัจจุบัน {source.location_code || "ไม่ระบุ"} · คงเหลือ {officeNumber(source.quantity)} {source.base_unit}</p>
           : <div className="office-field"><label htmlFor="office-location-source">สินค้าที่สแกนและตำแหน่งปัจจุบัน</label>
             <select id="office-location-source" value={sourceKey} required disabled={saving} onChange={e => {
-              setSourceKey(e.target.value); setDestinationId(""); setError("");
+              setSourceKey(e.target.value); setDestinationId(""); setInput(""); setError("");
               const row = sources[e.target.selectedIndex - 1];
               setQty(String(Math.min(1, row?.quantity ?? 1)));
             }}>
@@ -162,22 +183,38 @@ export default function OfficeLocationDialog({ inventory, onClose, onSaved, onSc
             </select>
           </div>}
         {source && <>
+          <div>
+            <label htmlFor="office-target-barcode" className="mb-2 block">สแกนบาร์โค้ดตำแหน่งปลายทาง</label>
+            <BarcodeScanInput id="office-target-barcode" inputRef={scanInput} value={input} disabled={saving}
+              onChange={value => {
+                setInput(value); setError("");
+                setDestinationId(findOfficeLocation(destinations, value)?.location_id ?? "");
+              }}
+              placeholder="เช่น OFFICE" onScanSubmit={scanDestination} onOpenScannerModal={() => setCamera(true)} />
+          </div>
           <div className="office-field"><label htmlFor="office-location-target">ตำแหน่งปลายทาง</label>
-            <select id="office-location-target" value={destinationId} required disabled={saving} onChange={e => setDestinationId(e.target.value)}>
-              <option value="">{destinations.length ? "เลือกตำแหน่งจากผังออฟฟิศ K6" : "ไม่มีตำแหน่งปลายทางในผัง K6 ให้เลือก"}</option>
-              {destinations.map(loc => <option key={loc.planned_location_id} value={loc.planned_location_id}>{loc.location_code}</option>)}
+            <select id="office-location-target" value={destinationId} required disabled={saving} onChange={e => {
+              setDestinationId(e.target.value); setInput(""); setError("");
+            }}>
+              <option value="">{destinations.length ? "หรือเลือกตำแหน่งในออฟฟิศ" : "ไม่มีตำแหน่งปลายทางให้เลือก"}</option>
+              {destinations.map(loc => <option key={loc.location_id} value={loc.location_id}>
+                {loc.location_code === OFFICE_LOCATION_CODE ? "OFFICE · ออฟฟิศ" : loc.location_code}
+              </option>)}
             </select>
           </div>
-          <div className="office-field"><label htmlFor="office-location-qty">จำนวน ({source.base_unit})</label>
-            <input id="office-location-qty" type="number" inputMode="decimal" min="0.001" step="0.001" max={source.quantity} required disabled={saving} value={qty} onChange={e => setQty(e.target.value)} />
-          </div>
         </>}
-        <div className="flex flex-wrap justify-end gap-2">
-          <button type="button" className="office-button office-button-outline" disabled={saving} onClick={resetScan}>สแกนใหม่</button>
-          <button type="submit" className="office-button office-button-dark" disabled={saving || !source || !destination}>{saving ? "กำลังบันทึก…" : "บันทึกตำแหน่ง"}</button>
-        </div>
-      </form>}
+        <form className="grid gap-4" onSubmit={event => { event.preventDefault(); void save(); }}>
+          {source && <div className="office-field"><label htmlFor="office-location-qty">จำนวน ({source.base_unit})</label>
+            <input id="office-location-qty" type="number" inputMode="decimal" min="0.001" step="0.001" max={source.quantity} required disabled={saving} value={qty} onChange={e => setQty(e.target.value)} />
+          </div>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className="office-button office-button-outline" disabled={saving} onClick={resetScan}>สแกนใหม่</button>
+            <button type="submit" className="office-button office-button-dark" disabled={saving || !source || !destination}>{saving ? "กำลังบันทึก…" : "บันทึกตำแหน่ง"}</button>
+          </div>
+        </form>
+      </div>}
     </OfficeDialog>
-    <CameraBarcodeScannerModal isOpen={camera} onClose={() => setCamera(false)} onScan={scan} />
+    <CameraBarcodeScannerModal isOpen={camera} onClose={() => setCamera(false)} onScan={barcode ? scanDestination : scan}
+      title={barcode ? "สแกนบาร์โค้ดตำแหน่งออฟฟิศ" : undefined} feedbackHandledByCaller={!!barcode} />
   </>;
 }

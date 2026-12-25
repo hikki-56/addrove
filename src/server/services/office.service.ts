@@ -1,9 +1,9 @@
 import { z } from "zod";
 import type { IStockRepository } from "@/server/repositories/interfaces";
-import type { Document, StockMovement } from "@/types/models";
+import type { Document, Location, StockMovement } from "@/types/models";
 import type { OfficeHistoryRow, OfficeProduct } from "@/types/office";
 import { MovementFilterSchema, CreateLocationSchema } from "@/types/api";
-import { isOfficeWarehouse, hasOfficeBarcode } from "@/lib/office";
+import { findOfficeLocation, isOfficeWarehouse, hasOfficeBarcode, OFFICE_LOCATION_CODE } from "@/lib/office";
 import { executeAtomicOperation } from "@/server/services/stock/atomic-stock-executor";
 import { formatStockLockKey } from "@/server/locking";
 import { StockNotFoundError, StockValidationError, InsufficientStockError } from "@/server/services/stock/stock-errors";
@@ -42,7 +42,15 @@ export async function getOfficeSetup(repo: IStockRepository) {
   return { warehouses: warehouses.filter((w) => w.active && !isOfficeWarehouse(w)), office, locations };
 }
 
-export async function getOfficeShelfDestinations(officeId: string) {
+export async function getOfficeDestinations(officeId: string, locations: Location[]) {
+  const shelves = await getOfficeShelfDestinations(officeId);
+  // OFFICE is a live storage point, separate from the K6 shelf plan.
+  const office = findOfficeLocation(locations, OFFICE_LOCATION_CODE);
+  if (!office?.active || office.warehouse_id !== officeId) return shelves;
+  return [{ planned_location_id: null, location_id: office.location_id, location_code: office.location_code }, ...shelves];
+}
+
+async function getOfficeShelfDestinations(officeId: string) {
   if (getStorageDriver() !== "postgres") return [];
   return query<{ planned_location_id: string; location_id: string | null; location_code: string }>(`
     SELECT p.planned_location_id, l.location_id, p.location_code
@@ -58,10 +66,10 @@ export async function getOfficeShelfDestinations(officeId: string) {
   `, [officeId]);
 }
 
-export async function resolveOfficeShelf(repo: IStockRepository, officeId: string, targetId: string) {
-  const shelves = await getOfficeShelfDestinations(officeId);
+export async function resolveOfficeShelf(repo: IStockRepository, officeId: string, locations: Location[], targetId: string) {
+  const shelves = await getOfficeDestinations(officeId, locations);
   const shelf = shelves.find(row => row.planned_location_id === targetId || row.location_id === targetId);
-  if (!shelf) throw new StockValidationError("กรุณาเลือกตำแหน่งปลายทางจากผังออฟฟิศ K6");
+  if (!shelf) throw new StockValidationError("กรุณาเลือกตำแหน่งปลายทางในออฟฟิศที่เปิดใช้งาน");
   const locationId = shelf.location_id ?? (await repo.locations.create(CreateLocationSchema.parse({
     warehouse_id: officeId, location_code: shelf.location_code, location_name: shelf.location_code,
   }))).location_id;
@@ -137,7 +145,7 @@ export async function transferToOffice(repo: IStockRepository, raw: z.infer<type
       // the same remaining balances, including lines going to different shelves.
       for (const line of input.lines) {
         const product = products.find((p) => p.active && p.product_id === line.product_id);
-        const location = officeLocations.find((l) => l.location_code.toUpperCase() === line.location_code);
+        const location = findOfficeLocation(officeLocations, line.location_code);
         if (!product) throw new StockNotFoundError("ไม่พบสินค้าที่เปิดใช้งาน");
         if (!hasOfficeBarcode(product.barcode)) throw new StockValidationError("เบิกได้เฉพาะสินค้าที่มีบาร์โค้ด 13 หลักเท่านั้น");
         if (location && !location.active) throw new StockValidationError("ตำแหน่งออฟฟิศนี้ปิดใช้งาน กรุณาระบุตำแหน่งอื่น");
@@ -156,9 +164,12 @@ export async function transferToOffice(repo: IStockRepository, raw: z.infer<type
       }
       for (const item of items) {
         if (item.location_id) continue;
-        let location = officeLocations.find((l) => l.location_code.toUpperCase() === item.location_code.toUpperCase());
+        let location = findOfficeLocation(officeLocations, item.location_code);
         if (!location) {
-          location = await repo.locations.create(CreateLocationSchema.parse({ warehouse_id: office.warehouse_id, location_code: item.location_code, location_name: item.location_code }));
+          location = await repo.locations.create(CreateLocationSchema.parse({
+            warehouse_id: office.warehouse_id, location_code: item.location_code,
+            location_name: item.location_code === OFFICE_LOCATION_CODE ? "ออฟฟิศ" : item.location_code,
+          }));
           officeLocations.push(location);
         }
         item.location_id = location.location_id;

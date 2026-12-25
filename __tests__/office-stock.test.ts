@@ -4,8 +4,9 @@ import { PGlite } from "@electric-sql/pglite";
 import type { QueryResultRow } from "pg";
 import { PostgresStockRepository } from "@/server/repositories/postgres/stock.repository";
 import { query } from "@/server/repositories/postgres/database";
-import { getOfficeHistory, getOfficeProducts, getOfficeSetup, transferToOffice } from "@/server/services/office.service";
-import { hasOfficeBarcode, matchesOfficeSearch } from "@/lib/office";
+import { getOfficeDestinations, getOfficeHistory, getOfficeProducts, getOfficeSetup, transferToOffice } from "@/server/services/office.service";
+import { findOfficeLocation, hasOfficeBarcode, matchesOfficeSearch } from "@/lib/office";
+import { detectWarehouseCode, detectWarehouseFromLocation } from "@/lib/warehouse-utils";
 import { cutOfficeStock, OfficeStockCutSchema } from "@/server/services/office-stock-cut.service";
 import { canAddOfficeStock, scanOfficeStock } from "@/server/services/office-scan.service";
 import { withStorageTransaction } from "@/server/storage-transaction";
@@ -146,6 +147,27 @@ test("confirm immediately transfers from multiple source shelves to the chosen o
   expect(movements.reduce((sum, movement) => sum + movement.qty_change, 0)).toBe(0);
   expect(movements.filter((m) => m.movement_type === "TRANSFER_OUT")).toHaveLength(2);
   expect(await getOfficeHistory(repo)).toEqual([expect.objectContaining({ product_id: "p13", quantity: 12, location_code: "OF-A-01", created_by_name: "ผู้ทดสอบ" })]);
+});
+
+test("the OFFICE label resolves exactly one active HQ destination and repeated transfers reuse it", async () => {
+  expect(detectWarehouseFromLocation(" office ")).toBe("wh-06");
+  expect(detectWarehouseCode("OFFICE")).toBeNull();
+  expect(detectWarehouseFromLocation("OFFICE-2")).toBeNull();
+  await transferToOffice(repo, input("office-point-first", 1, " office "), actor);
+  await transferToOffice(repo, input("office-point-second", 2, "OFFICE"), actor);
+  const { locations } = await getOfficeSetup(repo);
+  const matches = locations.filter(l => l.location_code === "OFFICE");
+  expect(matches).toHaveLength(1);
+  const [point] = matches;
+  expect(point).toMatchObject({ warehouse_id: "wh-6", location_name: "ออฟฟิศ", active: true });
+  expect(await repo.movements.getBalance("p13", "wh-6", point.location_id)).toBe(3);
+  const destinations = await getOfficeDestinations("wh-6", locations);
+  expect(destinations).toEqual([{ planned_location_id: null, location_id: point.location_id, location_code: "OFFICE" }]);
+  expect(findOfficeLocation(destinations, " office\r\n")).toEqual(destinations[0]);
+  expect(findOfficeLocation(destinations, "OFF")).toBeUndefined();
+  expect(findOfficeLocation(destinations, "8851234510103")).toBeUndefined();
+  expect(await getOfficeDestinations("wh-6", [{ ...point, active: false }])).toEqual([]);
+  expect(await getOfficeDestinations("wh-6", [{ ...point, warehouse_id: "wh-1" }])).toEqual([]);
 });
 
 test("manual new location is created and receives stock immediately; retries have only one effect", async () => {

@@ -32,5 +32,5 @@
   .office-dialog input, .office-dialog select { font-size: 16px; }
   .office-dialog-heading button, .office-dialog button[aria-expanded] { min-width: 44px; min-height: 44px; }
   .office-dialog .office-button { min-height: 44px; }
-  .office-dialog #office-location-barcode { padding-inline-end: 88px; }
+  .office-dialog #office-location-barcode, .office-dialog #office-target-barcode { padding-inline-end: 88px; }
 }

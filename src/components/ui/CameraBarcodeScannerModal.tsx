@@ -122,6 +122,7 @@ export function cameraScanQrboxCompact(viewfinderWidth: number, viewfinderHeight
 
 interface CameraBarcodeScannerModalProps {
   isOpen: boolean;
+  title?: string;
   onClose: () => void;
   onScan?: (code: string, playSound: boolean) => void | Promise<void>;
   onScanSuccess?: (code: string, playSound: boolean) => void | Promise<void>;
@@ -143,6 +144,7 @@ interface CameraBarcodeScannerModalProps {
 
 export default function CameraBarcodeScannerModal({
   isOpen,
+  title = "สแกนบาร์โค้ดสินค้า",
   onClose,
   onScan,
   onScanSuccess,
@@ -463,7 +465,7 @@ export default function CameraBarcodeScannerModal({
               </svg>
             </div>
             <div className="min-w-0 flex-1">
-              <h3 id={titleId} className={`font-bold text-m3-grey-800 leading-tight truncate ${compactViewport || persistOpen ? "text-[12.5px]" : "text-xs sm:text-sm"}`}>สแกนบาร์โค้ดสินค้า</h3>
+              <h3 id={titleId} className={`font-bold text-m3-grey-800 leading-tight truncate ${compactViewport || persistOpen ? "text-[12.5px]" : "text-xs sm:text-sm"}`}>{title}</h3>
             </div>
           </div>
 

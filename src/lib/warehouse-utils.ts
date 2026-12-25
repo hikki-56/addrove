@@ -1,4 +1,5 @@
 import type { Location } from "@/types/models";
+import { OFFICE_LOCATION_CODE } from "@/lib/office";
 
 const ACTIVE_WH_KEY = "stockify_active_warehouse";
 
@@ -179,7 +180,7 @@ export function detectWarehouseFromLocation(loc: string | null | undefined): str
   }
 
   // 2. HQ / สำนักงานใหญ่
-  if (s.includes("hq") || s.includes("สำนักงานใหญ่") || s.includes("wh-06") || s.includes("wh6")) {
+  if (s === OFFICE_LOCATION_CODE.toLowerCase() || s.includes("hq") || s.includes("สำนักงานใหญ่") || s.includes("wh-06") || s.includes("wh6")) {
     return "wh-06";
   }
 

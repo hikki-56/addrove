@@ -3,19 +3,25 @@ import { GET, PATCH, POST } from "@/app/api/office/route";
 import { GET as getCuts, POST as postCut } from "@/app/api/office/stock-cuts/route";
 import { createActorFromSession, PERMISSIONS, type Actor } from "@/server/security";
 import { getAuthSession } from "@/server/auth-session";
-import { getOfficeSetup, getOfficeProducts, getOfficeHistory, getOfficeShelfDestinations, transferToOffice } from "@/server/services/office.service";
+import { getOfficeSetup, getOfficeProducts, getOfficeHistory, getOfficeDestinations, transferToOffice } from "@/server/services/office.service";
+import { moveStock } from "@/server/services/stock/move-stock";
 import { getRoleMenuItems } from "@/components/layout/nav-items";
 import { getGrantedPermissions } from "@/lib/menu-grants";
 
 jest.mock("@/server/auth-session", () => ({ getAuthSession: jest.fn() }));
 jest.mock("@/server/repositories", () => ({
-  getRepository: () => ({ warehouses: { findAll: async () => [{ active: true, warehouse_id: "wh-6", warehouse_code: "WH06" }] } }),
+  getRepository: () => ({
+    warehouses: { findAll: async () => [{ active: true, warehouse_id: "wh-6", warehouse_code: "WH06" }] },
+    products: { findById: async () => ({ active: true, product_id: "p13", barcode: "8851234510103" }) },
+    locations: { findById: async () => ({ active: true, location_id: "office-A", warehouse_id: "wh-6" }) },
+  }),
 }));
+jest.mock("@/server/services/stock/move-stock", () => ({ moveStock: jest.fn() }));
 jest.mock("@/server/storage-transaction", () => ({ withStorageRequest: (handler: unknown) => handler }));
 jest.mock("@/server/security", () => ({ ...jest.requireActual("@/server/security"), createActorFromSession: jest.fn() }));
 jest.mock("@/server/services/office.service", () => ({
   ...jest.requireActual("@/server/services/office.service"),
-  getOfficeSetup: jest.fn(), getOfficeProducts: jest.fn(), getOfficeHistory: jest.fn(), getOfficeShelfDestinations: jest.fn(), transferToOffice: jest.fn(),
+  getOfficeSetup: jest.fn(), getOfficeProducts: jest.fn(), getOfficeHistory: jest.fn(), getOfficeDestinations: jest.fn(), transferToOffice: jest.fn(),
 }));
 
 const actor: Actor = { id: "staff", username: "Staff", role: "WAREHOUSE_STAFF", warehouseAccess: '["wh-1","wh-6"]', correlationId: "office-test", grantedPermissions: [PERMISSIONS.OFFICE_TRANSFER] };
@@ -31,7 +37,7 @@ beforeEach(() => {
   jest.mocked(getOfficeSetup).mockResolvedValue(setup as never);
   jest.mocked(getOfficeProducts).mockResolvedValue([]);
   jest.mocked(getOfficeHistory).mockResolvedValue([]);
-  jest.mocked(getOfficeShelfDestinations).mockResolvedValue([]);
+  jest.mocked(getOfficeDestinations).mockResolvedValue([]);
   jest.mocked(transferToOffice).mockResolvedValue({ document_id: "posted" } as never);
 });
 
@@ -69,18 +75,29 @@ test("the office location action requires move permission for the office warehou
   expect((await response.json()).message).toContain("ปลายทาง");
 });
 
-test("inventory offers the office K6 plan instead of legacy positions", async () => {
-  jest.mocked(getOfficeSetup).mockResolvedValue({ ...setup, locations: [{ location_id: "old", location_code: "OLD" }] } as never);
-  jest.mocked(getOfficeShelfDestinations).mockResolvedValue([
+test("inventory and moves use the live OFFICE id alongside the K6 plan", async () => {
+  const office = { location_id: "live-office", location_code: "OFFICE", planned_location_id: null };
+  const locations = [{ ...office, warehouse_id: "wh-6", active: true }, { location_id: "old", location_code: "OLD" }];
+  jest.mocked(getOfficeSetup).mockResolvedValue({ ...setup, locations } as never);
+  jest.mocked(getOfficeDestinations).mockResolvedValue([
+    office,
     { planned_location_id: "plan-a", location_id: null, location_code: "K6-22-AL1" },
     { planned_location_id: "plan-b", location_id: "live-b", location_code: "K6-22-AL2" },
   ]);
   const response = await GET(get("?view=inventory"));
   expect((await response.json()).data.locations).toEqual([
+    office,
     { planned_location_id: "plan-a", location_id: "plan-a", location_code: "K6-22-AL1" },
     { planned_location_id: "plan-b", location_id: "live-b", location_code: "K6-22-AL2" },
   ]);
-  expect(getOfficeShelfDestinations).toHaveBeenCalledWith("wh-6");
+  expect(getOfficeDestinations).toHaveBeenCalledWith("wh-6", locations);
+  jest.mocked(moveStock).mockResolvedValue({ document_id: "move-office" } as never);
+  const move = await PATCH(post({ product_id: "p13", from_location_id: "office-A", to_location_id: office.location_id,
+    qty: 1, document_date: "2026-12-08", idempotency_key: "cf8c5ba5-50be-4c9f-8e2e-a4055ec4ba86" }));
+  expect(move.status).toBe(200);
+  expect(moveStock).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+    warehouse_id: "wh-6", from_location_id: "office-A", to_location_id: office.location_id,
+  }));
 });
 
 test("warehouse restrictions apply to source and destination on posting", async () => {
